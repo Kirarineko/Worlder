@@ -1,0 +1,19 @@
+{
+  "name": "worlder",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Git-based worldbuilding manager for documents, maps and AI-assisted creation.",
+  "license": "Apache-2.0",
+  "author": "Worlder contributors",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "packageManager": "pnpm@11.13.1",
+  "keywords": [
+    "worldbuilding",
+    "electron",
+    "git",
+    "writing",
+    "mcp"
+  ]
+}
