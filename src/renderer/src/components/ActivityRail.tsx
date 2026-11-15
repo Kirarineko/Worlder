@@ -24,6 +24,19 @@ const PRESET_ICONS: Record<SectionPreset, LucideIcon> = {
   map: Map
 };
 
+function countLabel(section: WorldInfo['sections'][number]): string {
+  if (!section.exists) {
+    return '目录缺失';
+  }
+  if (section.preset === 'character') {
+    return `${section.entryCount} 个角色`;
+  }
+  if (section.preset === 'city') {
+    return `${section.entryCount} 座城市`;
+  }
+  return `${section.entryCount} 个文件`;
+}
+
 interface Props {
   world: WorldInfo;
   wide: boolean;
@@ -94,7 +107,7 @@ export function ActivityRail({
                   <span className="rail-row-main">
                     <span className="rail-row-title">{section.title}</span>
                     <span className="rail-row-sub">
-                      {section.exists ? `${section.entryCount} 个文件` : '目录缺失'}
+                      {countLabel(section)}
                       {!section.implemented && ' · 待实现'}
                     </span>
                   </span>

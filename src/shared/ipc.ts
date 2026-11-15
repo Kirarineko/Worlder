@@ -6,6 +6,8 @@ export const IPC = {
   closeWorld: 'app:close-world',
   refreshWorld: 'world:refresh',
   listTree: 'world:list-tree',
+  listSectionEntries: 'world:list-section-entries',
+  createSectionEntry: 'world:create-section-entry',
   readFile: 'world:read-file',
   writeFile: 'world:write-file',
   createEntry: 'world:create-entry',
@@ -46,4 +48,4 @@ export const IPC = {
   closeReady: 'app:close-ready'
 } as const;
 
-export const SECTION_IMPLEMENTED = new Set(['basic']);
+export const SECTION_IMPLEMENTED = new Set(['basic', 'character', 'city']);

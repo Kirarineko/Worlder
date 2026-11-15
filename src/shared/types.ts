@@ -38,6 +38,27 @@ export interface FileNode {
   children?: FileNode[];
 }
 
+export interface SectionEntry {
+  path: string;
+  dirName: string;
+  basePath: string;
+  baseExists: boolean;
+  name: string;
+  data: Record<string, unknown> | null;
+  error: string | null;
+  avatarPath: string | null;
+}
+
+export interface CreateSectionEntryInput {
+  sectionId: string;
+  name: string;
+}
+
+export interface CreateSectionEntryResult {
+  path: string;
+  basePath: string;
+}
+
 export type FileContentKind = 'text' | 'image' | 'binary' | 'too-large';
 
 export interface FileReadResult {

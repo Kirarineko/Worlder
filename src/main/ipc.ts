@@ -5,6 +5,7 @@ import type {
   AppResult,
   Bootstrap,
   CreateEntryInput,
+  CreateSectionEntryInput,
   PreferencesPatch,
   RenameEntryInput
 } from '../shared/types';
@@ -148,6 +149,19 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
 
   register(IPC.listTree, async (sectionId) => {
     return workspace.world.listTree(requireString(sectionId, 'sectionId'));
+  });
+
+  register(IPC.listSectionEntries, async (sectionId) =>
+    workspace.world.listSectionEntries(requireString(sectionId, 'sectionId'))
+  );
+
+  register(IPC.createSectionEntry, async (input) => {
+    const value = requireObject(input, 'input');
+    const entry: CreateSectionEntryInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      name: requireString(value.name, 'name')
+    };
+    return workspace.world.createSectionEntry(entry);
   });
 
   register(IPC.readFile, async (path) => workspace.world.readFile(requireString(path, 'path')));

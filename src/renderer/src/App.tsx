@@ -22,7 +22,8 @@ import {
   X,
   XCircle
 } from 'lucide-react';
-import type { FileNode, GitChange, GitCommit } from '@shared/types';
+import type { FileNode, GitChange, GitCommit, SectionEntry } from '@shared/types';
+import { isCardPreset } from '@shared/entries';
 import { ActivityRail } from './components/ActivityRail';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
 import { Dialog } from './components/Dialog';
@@ -33,6 +34,7 @@ import { GitHistoryView } from './components/GitHistoryView';
 import { GitPanel } from './components/GitPanel';
 import { HomeView } from './components/HomeView';
 import { SearchPanel } from './components/SearchPanel';
+import { SectionEntriesExplorer } from './components/SectionEntriesExplorer';
 import { SettingsView } from './components/SettingsView';
 import { StatusBar } from './components/StatusBar';
 import { TabsBar } from './components/TabsBar';
@@ -109,6 +111,9 @@ export default function App() {
     world?.sections.find((item) => item.implemented) ??
     world?.sections[0] ??
     null;
+  const cardPreset = section && isCardPreset(section.preset) ? section.preset : null;
+  const cardNoun =
+    cardPreset === 'character' ? '角色' : cardPreset === 'city' ? '城市' : null;
 
   useEffect(() => {
     setCursor(null);
@@ -303,6 +308,59 @@ export default function App() {
       }
 
       setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
+    },
+    [copyText, revealEntry, ws]
+  );
+
+  const openEntryMenu = useCallback(
+    (event: React.MouseEvent, entry: SectionEntry) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '打开',
+            icon: FileText,
+            disabled: !entry.baseExists,
+            onSelect: () => void ws.openFile(entry.basePath)
+          },
+          {
+            label: '新建文档',
+            icon: FilePlus2,
+            onSelect: () => ws.askCreateEntry(entry.path, 'file')
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameEntry(entry.path, entry.dirName)
+          },
+          {
+            label: '删除',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(entry.path, entry.dirName, true)
+          }
+        ],
+        secondary: [
+          {
+            label: '新建文件夹',
+            icon: FolderPlus,
+            onSelect: () => ws.askCreateEntry(entry.path, 'directory')
+          },
+          {
+            label: '复制路径',
+            icon: Copy,
+            onSelect: () => void copyText(entry.path)
+          },
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(entry.path)
+          }
+        ]
+      });
     },
     [copyText, revealEntry, ws]
   );
@@ -522,11 +580,13 @@ export default function App() {
         event.preventDefault();
         return;
       }
-      if (event.altKey && event.key === '1') {
-        const first = world.sections.find((item) => item.implemented);
-        if (first) {
+      if (event.altKey && !mod && /^[1-9]$/.test(event.key)) {
+        const target = world.sections.filter((item) => item.implemented)[
+          Number(event.key) - 1
+        ];
+        if (target) {
           event.preventDefault();
-          ws.selectSection(first.id);
+          ws.selectSection(target.id);
         }
       }
     };
@@ -552,7 +612,16 @@ export default function App() {
             }
           }}
           onOpenFile={(path) => void ws.openFile(path)}
-          onNewFile={(parentPath) => ws.askCreateEntry(parentPath, 'file')}
+          onCreateEntry={() => {
+            if (!section) {
+              return;
+            }
+            if (isCardPreset(section.preset)) {
+              ws.askCreateSectionEntry(section);
+            } else {
+              ws.askCreateEntry(section.path, 'file');
+            }
+          }}
           onOpenGit={ws.openGit}
           onOpenSettings={ws.openSettings}
           onOpenWorld={ws.openWorld}
@@ -574,6 +643,16 @@ export default function App() {
           <EmptyWorkspace
             title="搜索整个世界"
             description="在左侧输入关键词, 点击结果即可在编辑器中打开。"
+          />
+        );
+      }
+      if (cardPreset && section && cardNoun) {
+        return (
+          <EmptyWorkspace
+            title={`${section.title}板块`}
+            description={`从左侧选择${cardNoun}, 或新建一个${cardNoun}后打开基础档案。`}
+            actionLabel={`新建${cardNoun}`}
+            onAction={() => ws.askCreateSectionEntry(section)}
           />
         );
       }
@@ -704,6 +783,48 @@ export default function App() {
         />
       );
     }
+    if (ws.panel === 'section' && section && isCardPreset(section.preset)) {
+      return (
+        <SectionEntriesExplorer
+          key={section.id}
+          section={section}
+          preset={section.preset}
+          entries={ws.sectionEntries}
+          entriesLoading={ws.entriesLoading}
+          entriesError={ws.entriesError}
+          tree={ws.tree}
+          treeLoading={ws.treeLoading}
+          treeError={ws.treeError}
+          expanded={ws.expanded}
+          selectedPath={ws.selectedPath}
+          activePath={activeTab?.kind === 'file' ? activeTab.path : null}
+          onCreateEntry={() => ws.askCreateSectionEntry(section)}
+          onRefresh={() => {
+            if (ws.activeSectionId) {
+              void ws.loadTree(ws.activeSectionId);
+              void ws.loadEntries(ws.activeSectionId);
+            }
+          }}
+          onOpenEntry={(entry) => void ws.openFile(entry.basePath)}
+          onSelectPath={ws.setSelectedPath}
+          onOpenFile={(path) => void ws.openFile(path)}
+          onToggleDirectory={(path) =>
+            ws.setExpanded((prev) => {
+              const next = new Set(prev);
+              if (next.has(path)) {
+                next.delete(path);
+              } else {
+                next.add(path);
+              }
+              return next;
+            })
+          }
+          onFileContextMenu={openNodeMenu}
+          onBlankContextMenu={openBlankMenu}
+          onEntryContextMenu={openEntryMenu}
+        />
+      );
+    }
     if (ws.panel === 'section') {
       return (
         <FileExplorer
@@ -745,6 +866,7 @@ export default function App() {
     activeTab,
     openBlankMenu,
     openCommitMenu,
+    openEntryMenu,
     openGitChangeMenu,
     openNodeMenu,
     section,

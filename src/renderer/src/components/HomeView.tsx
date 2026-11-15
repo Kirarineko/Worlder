@@ -19,7 +19,7 @@ interface Props {
   gitStatus: GitStatusData | null;
   onOpenSection: () => void;
   onOpenFile: (path: string) => void;
-  onNewFile: (parentPath: string) => void;
+  onCreateEntry: () => void;
   onOpenGit: () => void;
   onOpenSettings: () => void;
   onOpenWorld: () => void;
@@ -30,6 +30,39 @@ function fileName(path: string): string {
   return path.split('/').pop() ?? path;
 }
 
+function sectionSummary(section: SectionInfo | null): string {
+  if (!section) {
+    return '板块目录缺失';
+  }
+  if (section.preset === 'character') {
+    return `${section.entryCount} 个角色`;
+  }
+  if (section.preset === 'city') {
+    return `${section.entryCount} 座城市`;
+  }
+  return `${section.entryCount} 个文件`;
+}
+
+function sectionDescription(section: SectionInfo | null): string {
+  if (section?.preset === 'character') {
+    return '角色卡片、筛选和资料树。选中角色后展开基础档案与子文档。';
+  }
+  if (section?.preset === 'city') {
+    return '城市卡片、筛选和资料树。人口、地位和立场都可以作为线索。';
+  }
+  return 'Markdown 文档、YAML 属性和文件树。基础板块是整个世界的起点。';
+}
+
+function createLabel(section: SectionInfo | null): string {
+  if (section?.preset === 'character') {
+    return '新建角色';
+  }
+  if (section?.preset === 'city') {
+    return '新建城市';
+  }
+  return '新建文档';
+}
+
 export function HomeView({
   world,
   section,
@@ -37,7 +70,7 @@ export function HomeView({
   gitStatus,
   onOpenSection,
   onOpenFile,
-  onNewFile,
+  onCreateEntry,
   onOpenGit,
   onOpenSettings,
   onOpenWorld,
@@ -87,12 +120,10 @@ export function HomeView({
               </span>
               <div>
                 <h2>{section?.title ?? '基础'}</h2>
-                <p>{section ? `${section.entryCount} 个文件` : '板块目录缺失'}</p>
+                <p>{sectionSummary(section)}</p>
               </div>
             </div>
-            <p className="home-card-body">
-              Markdown 文档、YAML 属性和文件树。基础板块是整个世界的起点。
-            </p>
+            <p className="home-card-body">{sectionDescription(section)}</p>
             <div className="home-card-actions">
               <button type="button" className="button primary small" onClick={onOpenSection}>
                 打开板块
@@ -101,11 +132,11 @@ export function HomeView({
               <button
                 type="button"
                 className="button small"
-                onClick={() => onNewFile(section?.path ?? '基础')}
+                onClick={onCreateEntry}
                 disabled={!section}
               >
                 <Plus size={12} />
-                新建文档
+                {createLabel(section)}
               </button>
             </div>
           </section>
