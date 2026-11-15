@@ -10,9 +10,11 @@ import type {
   GitStatusData,
   RecentWorld,
   SearchResponse,
+  SectionEntry,
   SectionInfo,
   WorldInfo
 } from '@shared/types';
+import { isCardPreset } from '@shared/entries';
 import {
   basenameWorldPath,
   dirnameWorldPath,
@@ -48,6 +50,23 @@ function matchesPath(path: string, changed: string[]): boolean {
   );
 }
 
+function fileTitle(info: WorldInfo | null, path: string): string {
+  if (info) {
+    const section = findSection(info, path);
+    if (section && isCardPreset(section.preset)) {
+      const baseFile = section.baseFile ?? '基础档案.md';
+      const remainder = path.startsWith(`${section.path}/`)
+        ? path.slice(section.path.length + 1)
+        : path;
+      const parts = remainder.split('/');
+      if (parts.length === 2 && parts[1] === baseFile) {
+        return parts[0] ?? basenameWorldPath(path);
+      }
+    }
+  }
+  return basenameWorldPath(path);
+}
+
 export function useWorkspace() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -68,6 +87,9 @@ export function useWorkspace() {
   const [tree, setTree] = useState<FileNode[]>([]);
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeError, setTreeError] = useState<string | null>(null);
+  const [sectionEntries, setSectionEntries] = useState<SectionEntry[]>([]);
+  const [entriesLoading, setEntriesLoading] = useState(false);
+  const [entriesError, setEntriesError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
@@ -89,6 +111,7 @@ export function useWorkspace() {
 
   const toastSeq = useRef(0);
   const treeRequest = useRef(0);
+  const entriesRequest = useRef(0);
   const gitRequest = useRef(0);
   const searchRequest = useRef(0);
   const worldRef = useRef<WorldInfo | null>(null);
@@ -148,6 +171,8 @@ export function useWorkspace() {
   }, []);
 
   const applyWorld = useCallback((info: WorldInfo, recordAsRecent: boolean) => {
+    treeRequest.current += 1;
+    entriesRequest.current += 1;
     worldRef.current = info;
     setWorld(info);
     setWelcomeError(null);
@@ -167,6 +192,9 @@ export function useWorkspace() {
     setSelectedPath(null);
     setTree([]);
     setTreeError(null);
+    setSectionEntries([]);
+    setEntriesLoading(false);
+    setEntriesError(null);
     setSearchQuery('');
     setSearchResponse(null);
     setSearchError(null);
@@ -255,11 +283,57 @@ export function useWorkspace() {
     }
   }, []);
 
+  const loadEntries = useCallback(async (sectionId: string) => {
+    const info = worldRef.current;
+    const section = info?.sections.find((item) => item.id === sectionId);
+    if (!section || !isCardPreset(section.preset)) {
+      setSectionEntries([]);
+      setEntriesError(null);
+      return;
+    }
+    const token = (entriesRequest.current += 1);
+    setEntriesLoading(true);
+    setEntriesError(null);
+    try {
+      const entries = await window.worlder.listSectionEntries(sectionId);
+      if (token === entriesRequest.current && activeSectionRef.current === sectionId) {
+        setSectionEntries(entries);
+      }
+    } catch (error) {
+      if (token === entriesRequest.current && activeSectionRef.current === sectionId) {
+        setSectionEntries([]);
+        setEntriesError(messageOf(error));
+      }
+    } finally {
+      if (token === entriesRequest.current) {
+        setEntriesLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (world && panel === 'section' && activeSectionId) {
       void loadTree(activeSectionId);
+      const section = world.sections.find((item) => item.id === activeSectionId);
+      if (section && isCardPreset(section.preset)) {
+        void loadEntries(activeSectionId);
+      } else {
+        setSectionEntries([]);
+        setEntriesError(null);
+      }
     }
-  }, [world?.root, panel, activeSectionId, loadTree]);
+  }, [world?.root, panel, activeSectionId, loadTree, loadEntries]);
+
+  const refreshCurrentEntries = useCallback(async () => {
+    const sectionId = activeSectionRef.current;
+    if (!sectionId) {
+      return;
+    }
+    const section = worldRef.current?.sections.find((item) => item.id === sectionId);
+    if (section && isCardPreset(section.preset)) {
+      await loadEntries(sectionId);
+    }
+  }, [loadEntries]);
 
   const refreshGit = useCallback(async () => {
     if (!worldRef.current) {
@@ -315,6 +389,10 @@ export function useWorkspace() {
       const sectionId = activeSectionRef.current;
       if (sectionId) {
         void loadTree(sectionId);
+        const section = worldRef.current?.sections.find((item) => item.id === sectionId);
+        if (section && isCardPreset(section.preset)) {
+          void loadEntries(sectionId);
+        }
       }
       if (event.paths.length > 0) {
         void refreshWorldInfo();
@@ -354,7 +432,7 @@ export function useWorkspace() {
       offWorld();
       offGit();
     };
-  }, [world?.root, loadTree, refreshWorldInfo]);
+  }, [world?.root, loadTree, loadEntries, refreshWorldInfo]);
 
   useEffect(() => {
     if (!world?.root) {
@@ -472,7 +550,7 @@ export function useWorkspace() {
         kind: 'file',
         id,
         path,
-        title: basenameWorldPath(path),
+        title: fileTitle(info, path),
         fileKind: 'text',
         content: '',
         dirty: false,
@@ -935,6 +1013,8 @@ export function useWorkspace() {
       pushToast(messageOf(error), 'error');
       return;
     }
+    treeRequest.current += 1;
+    entriesRequest.current += 1;
     setWorld(null);
     worldRef.current = null;
     setTabs([]);
@@ -942,6 +1022,8 @@ export function useWorkspace() {
     setActiveSectionId(null);
     setPanel('home');
     setRecentFiles([]);
+    setSectionEntries([]);
+    setEntriesError(null);
     setGitStatus(null);
     setGitLog([]);
     setGitBranches([]);
@@ -971,7 +1053,7 @@ export function useWorkspace() {
           ...tab,
           id: nextId,
           path: nextPath,
-          title: exact ? newName : tab.title
+          title: fileTitle(worldRef.current, nextPath) || newName
         };
       });
       setTabs(nextTabs);
@@ -1026,6 +1108,7 @@ export function useWorkspace() {
         if (currentSection) {
           await loadTree(currentSection);
         }
+        await refreshCurrentEntries();
         await refreshWorldInfo();
         if (kind === 'file') {
           await openFile(created.path);
@@ -1037,7 +1120,7 @@ export function useWorkspace() {
         pushToast(messageOf(error), 'error');
       }
     },
-    [loadTree, openFile, pushToast, refreshWorldInfo]
+    [loadTree, openFile, pushToast, refreshCurrentEntries, refreshWorldInfo]
   );
 
   const renameEntry = useCallback(
@@ -1064,13 +1147,21 @@ export function useWorkspace() {
         if (currentSection) {
           await loadTree(currentSection);
         }
+        await refreshCurrentEntries();
         await refreshWorldInfo();
         pushToast('已重命名', 'success');
       } catch (error) {
         pushToast(messageOf(error), 'error');
       }
     },
-    [flushWorkspace, loadTree, pushToast, refreshWorldInfo, updateEntryTitleInTabs]
+    [
+      flushWorkspace,
+      loadTree,
+      pushToast,
+      refreshCurrentEntries,
+      refreshWorldInfo,
+      updateEntryTitleInTabs
+    ]
   );
 
   const deleteEntry = useCallback(
@@ -1114,13 +1205,22 @@ export function useWorkspace() {
         if (currentSection) {
           await loadTree(currentSection);
         }
+        await refreshCurrentEntries();
         await refreshWorldInfo();
         pushToast('已移到回收站', 'success');
       } catch (error) {
         pushToast(messageOf(error), 'error');
       }
     },
-    [activeTabId, flushWorkspace, loadTree, pushToast, refreshWorldInfo, tabs]
+    [
+      activeTabId,
+      flushWorkspace,
+      loadTree,
+      pushToast,
+      refreshCurrentEntries,
+      refreshWorldInfo,
+      tabs
+    ]
   );
 
   const askCreateEntry = useCallback(
@@ -1139,6 +1239,47 @@ export function useWorkspace() {
       });
     },
     [createEntry]
+  );
+
+  const createSectionEntry = useCallback(
+    async (sectionId: string, name: string) => {
+      try {
+        const created = await window.worlder.createSectionEntry({ sectionId, name });
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await loadEntries(sectionId);
+        await refreshWorldInfo();
+        setSelectedPath(created.path);
+        await openFile(created.basePath);
+        const section = worldRef.current?.sections.find((item) => item.id === sectionId);
+        const noun = section?.preset === 'character' ? '角色' : '城市';
+        pushToast(`已新建${noun} ${name}`, 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [loadEntries, loadTree, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const askCreateSectionEntry = useCallback(
+    (section: SectionInfo) => {
+      const noun = section.preset === 'character' ? '角色' : '城市';
+      setDialog({
+        kind: 'prompt',
+        title: `新建${noun}`,
+        description: `将创建 ${section.path}/名称/${section.baseFile ?? '基础档案.md'}`,
+        label: `${noun}名`,
+        placeholder: section.preset === 'character' ? '例如 浅紫' : '例如 星月湾',
+        confirmLabel: '创建',
+        validate: (value) => validateEntryName(value),
+        submit: async (value) => {
+          await createSectionEntry(section.id, value);
+        }
+      });
+    },
+    [createSectionEntry]
   );
 
   const askRenameEntry = useCallback(
@@ -1311,7 +1452,8 @@ export function useWorkspace() {
     if (currentSection) {
       await loadTree(currentSection);
     }
-  }, [loadTree, refreshGit]);
+    await refreshCurrentEntries();
+  }, [loadTree, refreshCurrentEntries, refreshGit]);
 
   const askCreateBranchAt = useCallback(
     (hash: string, subject: string) => {
@@ -1451,6 +1593,7 @@ export function useWorkspace() {
         if (currentSection) {
           await loadTree(currentSection);
         }
+        await refreshCurrentEntries();
         pushToast(`已切换到 ${name}`, 'success');
         return true;
       } catch (error) {
@@ -1458,7 +1601,15 @@ export function useWorkspace() {
         return false;
       }
     },
-    [activeTabId, flushWorkspace, loadTree, pushToast, refreshGit, tabs]
+    [
+      activeTabId,
+      flushWorkspace,
+      loadTree,
+      pushToast,
+      refreshCurrentEntries,
+      refreshGit,
+      tabs
+    ]
   );
 
   const initializeGit = useCallback(async (): Promise<boolean> => {
@@ -1519,6 +1670,9 @@ export function useWorkspace() {
     tree,
     treeLoading,
     treeError,
+    sectionEntries,
+    entriesLoading,
+    entriesError,
     expanded,
     selectedPath,
     gitStatus,
@@ -1555,6 +1709,7 @@ export function useWorkspace() {
     openFile,
     activateTab,
     loadTree,
+    loadEntries,
     closeTab,
     closeOtherTabs,
     closeAllTabs,
@@ -1570,9 +1725,11 @@ export function useWorkspace() {
     updateWorldTitle,
     updateSectionTitle,
     createEntry,
+    createSectionEntry,
     renameEntry,
     deleteEntry,
     askCreateEntry,
+    askCreateSectionEntry,
     askRenameEntry,
     askDeleteEntry,
     stagePaths,

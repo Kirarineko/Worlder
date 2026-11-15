@@ -5,25 +5,33 @@ import {
   readdir,
   realpath,
   rename,
+  rm,
   stat,
   writeFile
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { shell } from 'electron';
+import { stringify } from 'yaml';
+import { DEFAULT_BASE_FILE, asString, isCardPreset } from '../shared/entries';
+import { parseFrontmatter } from '../shared/frontmatter';
 import { SECTION_IMPLEMENTED } from '../shared/ipc';
 import {
   dirnameWorldPath,
   normalizeWorldPath,
+  resolveWithin,
   toPosixPath,
   validateEntryName
 } from '../shared/paths';
 import type {
   CreateEntryInput,
+  CreateSectionEntryInput,
+  CreateSectionEntryResult,
   FileNode,
   FileReadResult,
   RenameEntryInput,
   SearchMatch,
   SearchResponse,
+  SectionEntry,
   SectionInfo,
   SectionPreset,
   WorldConfig,
@@ -31,10 +39,12 @@ import type {
   WorldSectionConfig
 } from '../shared/types';
 import { AppError } from './errors';
+import { createEntryId } from './ids';
 import { isImagePath, mimeForPath } from './mime';
 
 const PRESETS = new Set<SectionPreset>(['basic', 'character', 'city', 'history', 'creature', 'map']);
 const IGNORED_NAMES = new Set(['.git', '.worlder', 'node_modules', '.DS_Store', 'Thumbs.db']);
+const CARD_SECTION_LIMIT = 2000;
 const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 const MAX_TREE_NODES = 8000;
 const MAX_SEARCH_FILES = 3000;
@@ -70,6 +80,73 @@ function checkTitle(title: string): string {
     throw new AppError('TITLE_INVALID', '标题不能包含换行或制表符');
   }
   return value;
+}
+
+function defaultSections(): WorldSectionConfig[] {
+  return [
+    {
+      id: 'sec_basic',
+      preset: 'basic',
+      title: '基础',
+      path: '基础',
+      order: 0
+    },
+    {
+      id: 'sec_character',
+      preset: 'character',
+      title: '角色',
+      path: 'Character',
+      order: 1,
+      baseFile: DEFAULT_BASE_FILE
+    },
+    {
+      id: 'sec_city',
+      preset: 'city',
+      title: '城市',
+      path: 'City',
+      order: 2,
+      baseFile: DEFAULT_BASE_FILE
+    }
+  ];
+}
+
+function sectionTemplate(preset: 'character' | 'city', name: string): string {
+  const id = createEntryId();
+  const data =
+    preset === 'character'
+      ? {
+          id,
+          type: 'character',
+          name,
+          gender: '',
+          age: null,
+          birthday: null,
+          hometown: '',
+          location: '',
+          factions: [],
+          tagline: '',
+          avatar: '',
+          aliases: []
+        }
+      : {
+          id,
+          type: 'city',
+          name,
+          aliases: [],
+          nameOther: {},
+          tagline: '',
+          status: '',
+          population: null,
+          continent: '',
+          founded: null,
+          stance: []
+        };
+  const body =
+    preset === 'character'
+      ? `# ${name}\n\n在这里写下角色的背景、性格和经历。\n`
+      : `# ${name}\n\n在这里写下城市的地理、历史和风貌。\n`;
+  const yaml = stringify(data).trimEnd();
+  return `---\n${yaml}\n---\n\n${body}`;
 }
 
 function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
@@ -135,10 +212,11 @@ function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
       order
     };
     if (typeof section.baseFile === 'string' && section.baseFile.trim()) {
-      if (/[\\/]/.test(section.baseFile)) {
-        throw new AppError('WORLD_INVALID', 'baseFile 只能是一个文件名');
+      const baseFile = section.baseFile.trim();
+      if (/[\\/]/.test(baseFile) || validateEntryName(baseFile)) {
+        throw new AppError('WORLD_INVALID', 'baseFile 只能是一个有效文件名');
       }
-      result.baseFile = section.baseFile.trim();
+      result.baseFile = baseFile;
     }
     if (typeof section.calendar === 'string' && section.calendar.trim()) {
       if (/[\\/]/.test(section.calendar)) {
@@ -241,7 +319,61 @@ export class WorldService {
         }
       }
     }
+    try {
+      await this.ensureCardSections();
+    } catch (error) {
+      console.warn('Failed to add default card sections:', error);
+    }
     return this.info();
+  }
+
+  private async ensureCardSections(): Promise<void> {
+    const config = this.worldConfig;
+    const additions: WorldSectionConfig[] = [];
+    for (const template of defaultSections().filter((section) => isCardPreset(section.preset))) {
+      if (config.sections.some((section) => section.preset === template.preset)) {
+        continue;
+      }
+      const id = this.uniqueSectionId(template.id);
+      const path = this.uniqueSectionPath(template.path);
+      if (!path) {
+        continue;
+      }
+      additions.push({ ...template, id, path });
+    }
+    if (additions.length === 0) {
+      return;
+    }
+    for (const section of additions) {
+      await mkdir(join(this.root, ...section.path.split('/')), { recursive: true });
+    }
+    config.sections.push(...additions);
+    await this.writeConfigFile();
+  }
+
+  private uniqueSectionId(base: string): string {
+    const ids = new Set(this.worldConfig.sections.map((section) => section.id));
+    if (!ids.has(base)) {
+      return base;
+    }
+    let index = 2;
+    while (ids.has(`${base}_${index}`)) {
+      index += 1;
+    }
+    return `${base}_${index}`;
+  }
+
+  private uniqueSectionPath(base: string): string | null {
+    const paths = this.worldConfig.sections.map((section) => section.path);
+    const conflicts = (candidate: string) =>
+      paths.some(
+        (path) =>
+          path === candidate ||
+          path.startsWith(`${candidate}/`) ||
+          candidate.startsWith(`${path}/`)
+      );
+    const candidates = [base, base === 'Character' ? '角色' : '城市'];
+    return candidates.find((candidate) => !conflicts(candidate)) ?? null;
   }
 
   async create(rootInput: string): Promise<WorldInfo> {
@@ -266,18 +398,12 @@ export class WorldService {
     const config: WorldConfig = {
       schemaVersion: 1,
       title,
-      sections: [
-        {
-          id: 'sec_basic',
-          preset: 'basic',
-          title: '基础',
-          path: '基础',
-          order: 0
-        }
-      ]
+      sections: defaultSections()
     };
+    for (const section of config.sections) {
+      await mkdir(join(displayRoot, ...section.path.split('/')), { recursive: true });
+    }
     const sectionRoot = join(displayRoot, '基础');
-    await mkdir(sectionRoot, { recursive: true });
     await mkdir(join(displayRoot, '.worlder', 'cache'), { recursive: true });
 
     const configText = JSON.stringify(config, null, 2) + '\n';
@@ -352,7 +478,14 @@ export class WorldService {
       } catch {
         exists = false;
       }
-      const entryCount = exists && section.preset === 'basic' ? await this.countFiles(abs) : 0;
+      let entryCount = 0;
+      if (exists) {
+        if (isCardPreset(section.preset)) {
+          entryCount = await this.countEntryDirectories(abs);
+        } else if (section.preset === 'basic') {
+          entryCount = await this.countFiles(abs);
+        }
+      }
       sections.push({
         ...section,
         exists,
@@ -388,6 +521,17 @@ export class WorldService {
     };
     await walk(dir);
     return count;
+  }
+
+  private async countEntryDirectories(dir: string): Promise<number> {
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      return entries.filter(
+        (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !isSkipped(entry.name)
+      ).length;
+    } catch {
+      return 0;
+    }
   }
 
   private absWorldPath(rel: string): string {
@@ -508,6 +652,135 @@ export class WorldService {
     const prelude = section.path;
     const nodes = await walk(abs, prelude);
     return nodes;
+  }
+
+  async listSectionEntries(sectionId: string): Promise<SectionEntry[]> {
+    const { section, abs } = await this.sectionRoot(sectionId);
+    if (!isCardPreset(section.preset)) {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是卡片板块');
+    }
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      return [];
+    }
+    if (!info.isDirectory()) {
+      return [];
+    }
+    await this.assertRealPathInside(abs, true);
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    const directories = (await readdir(abs, { withFileTypes: true }))
+      .filter(
+        (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !isSkipped(entry.name)
+      )
+      .slice(0, CARD_SECTION_LIMIT);
+    const entries: SectionEntry[] = [];
+    for (const directory of directories) {
+      entries.push(await this.readSectionEntry(section, directory.name, baseName));
+    }
+    return entries;
+  }
+
+  private async readSectionEntry(
+    section: WorldSectionConfig,
+    dirName: string,
+    baseName: string
+  ): Promise<SectionEntry> {
+    const path = `${section.path}/${dirName}`;
+    const basePath = `${path}/${baseName}`;
+    const baseAbs = join(this.root, ...basePath.split('/'));
+    let baseExists = false;
+    let data: Record<string, unknown> | null = null;
+    let error: string | null = null;
+    try {
+      const info = await stat(baseAbs);
+      if (!info.isFile()) {
+        error = '基础档案不是文件';
+      } else {
+        baseExists = true;
+        const content = await readFile(baseAbs, 'utf8');
+        const frontmatter = parseFrontmatter(content);
+        if (frontmatter.error) {
+          error = frontmatter.error;
+        } else {
+          data = frontmatter.data ?? {};
+        }
+      }
+    } catch {
+      error = '基础档案缺失';
+    }
+    return {
+      path,
+      dirName,
+      basePath,
+      baseExists,
+      name: asString(data?.name) ?? dirName,
+      data,
+      error,
+      avatarPath: await this.resolveAvatarPath(path, data)
+    };
+  }
+
+  private async resolveAvatarPath(
+    entryPath: string,
+    data: Record<string, unknown> | null
+  ): Promise<string | null> {
+    const value = asString(data?.avatar);
+    if (!value || !isImagePath(value)) {
+      return null;
+    }
+    const resolved = resolveWithin(entryPath, value);
+    if (!resolved || !resolved.startsWith(`${entryPath}/`)) {
+      return null;
+    }
+    try {
+      const info = await stat(join(this.root, ...resolved.split('/')));
+      return info.isFile() ? resolved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async createSectionEntry(input: CreateSectionEntryInput): Promise<CreateSectionEntryResult> {
+    const { section, abs } = await this.sectionRoot(input.sectionId);
+    if (!isCardPreset(section.preset)) {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是卡片板块');
+    }
+    const nameError = validateEntryName(input.name);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    const targetRel = `${section.path}/${input.name}`;
+    this.sectionByPath(targetRel);
+    if (!existsSync(abs)) {
+      await mkdir(abs, { recursive: true });
+    }
+    const realSection = await realpath(abs);
+    this.assertInside(this.realRoot ?? this.root, realSection);
+    const targetAbs = join(abs, input.name);
+    if (existsSync(targetAbs)) {
+      throw new AppError('ENTRY_EXISTS', '同名角色、城市或文件已存在');
+    }
+    await mkdir(targetAbs);
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    try {
+      await writeFile(join(targetAbs, baseName), sectionTemplate(section.preset, input.name), {
+        encoding: 'utf8',
+        flag: 'wx'
+      });
+    } catch (error) {
+      await rm(targetAbs, { recursive: true, force: true }).catch(() => undefined);
+      throw new AppError(
+        'ENTRY_CREATE_FAILED',
+        '无法创建基础档案',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+    return {
+      path: toPosixPath(targetRel),
+      basePath: toPosixPath(`${targetRel}/${baseName}`)
+    };
   }
 
   async readFile(relInput: string): Promise<FileReadResult> {
