@@ -1,0 +1,848 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ChevronsDownUp,
+  ClipboardCopy,
+  Copy,
+  FileDiff,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  PencilLine,
+  RefreshCw,
+  RotateCcw,
+  Tag,
+  Trash2,
+  Undo2,
+  X,
+  XCircle
+} from 'lucide-react';
+import type { FileNode, GitChange, GitCommit } from '@shared/types';
+import { ActivityRail } from './components/ActivityRail';
+import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
+import { Dialog } from './components/Dialog';
+import { DiffView } from './components/DiffView';
+import { DocumentEditor } from './components/DocumentEditor';
+import { FileExplorer } from './components/FileExplorer';
+import { GitHistoryView } from './components/GitHistoryView';
+import { GitPanel } from './components/GitPanel';
+import { HomeView } from './components/HomeView';
+import { SearchPanel } from './components/SearchPanel';
+import { SettingsView } from './components/SettingsView';
+import { StatusBar } from './components/StatusBar';
+import { TabsBar } from './components/TabsBar';
+import { TitleBar } from './components/TitleBar';
+import { Toasts } from './components/Toasts';
+import { WelcomeScreen } from './components/WelcomeScreen';
+import {
+  DEFAULT_EDITOR_PREFERENCES,
+  DEFAULT_LAYOUT_PREFERENCES,
+  normalizeEditorPreferences
+} from '@shared/preferences';
+import type { EditorPreferences } from '@shared/types';
+import { flushAllSaves } from './state/saveRegistry';
+import { useWorkspace } from './state/useWorkspace';
+import type { OpenTab } from './state/types';
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function EmptyWorkspace({
+  title,
+  description,
+  actionLabel,
+  onAction
+}: {
+  title: string;
+  description: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <div className="workspace-empty">
+      <div className="workspace-empty-icon">
+        <FileText size={28} />
+      </div>
+      <h2>{title}</h2>
+      <p>{description}</p>
+      {actionLabel && onAction && (
+        <button type="button" className="button primary" onClick={onAction}>
+          <FilePlus2 size={14} />
+          {actionLabel}
+        </button>
+      )}
+      <div className="workspace-empty-hint">
+        <span className="kbd">Ctrl+B</span>
+        <span>切换侧栏</span>
+        <span className="kbd">Ctrl+Shift+F</span>
+        <span>搜索全文</span>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const ws = useWorkspace();
+  const [contextMenu, setContextMenu] = useState<ContextMenuModel | null>(null);
+  const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
+  const [editorPreferences, setEditorPreferences] = useState<EditorPreferences>({
+    ...DEFAULT_EDITOR_PREFERENCES
+  });
+  const [explorerWidth, setExplorerWidth] = useState(
+    DEFAULT_LAYOUT_PREFERENCES.explorerWidth
+  );
+  const [resizing, setResizing] = useState(false);
+  const widthRef = useRef(explorerWidth);
+  widthRef.current = explorerWidth;
+  const preferencesRef = useRef(editorPreferences);
+  preferencesRef.current = editorPreferences;
+
+  const world = ws.world;
+  const section =
+    world?.sections.find((item) => item.id === ws.activeSectionId) ??
+    world?.sections.find((item) => item.implemented) ??
+    world?.sections[0] ??
+    null;
+
+  useEffect(() => {
+    setCursor(null);
+  }, [ws.activeTabId]);
+
+  useEffect(() => {
+    if (!ws.boot) {
+      return;
+    }
+    const preferences = ws.boot.preferences;
+    preferencesRef.current = preferences.editor;
+    setEditorPreferences(preferences.editor);
+    setExplorerWidth(preferences.layout.explorerWidth);
+  }, [ws.boot]);
+
+  useEffect(() => {
+    if (typeof window.worlder.onBeforeClose !== 'function') {
+      return;
+    }
+    return window.worlder.onBeforeClose(() => {
+      void flushAllSaves().finally(() => {
+        window.worlder.closeReady();
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    setContextMenu(null);
+  }, [ws.panel, world?.root, ws.activeTabId]);
+
+  useEffect(() => {
+    if (!resizing) {
+      return;
+    }
+    const move = (event: PointerEvent) => {
+      const next = Math.max(220, Math.min(460, event.clientX - 56));
+      setExplorerWidth(next);
+    };
+    const up = () => {
+      setResizing(false);
+      void window.worlder
+        .updatePreferences({ layout: { explorerWidth: widthRef.current } })
+        .catch((error) => {
+          ws.pushToast(messageOf(error), 'error');
+        });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, [resizing, ws.pushToast]);
+
+  const copyText = useCallback(
+    async (text: string) => {
+      try {
+        await window.worlder.copyText(text);
+        ws.pushToast('已复制', 'success');
+      } catch (error) {
+        ws.pushToast(messageOf(error), 'error');
+      }
+    },
+    [ws.pushToast]
+  );
+
+  const revealEntry = useCallback(
+    (path: string) => {
+      void window.worlder.revealEntry(path).catch((error) => {
+        ws.pushToast(messageOf(error), 'error');
+      });
+    },
+    [ws.pushToast]
+  );
+
+  const openEntry = useCallback(
+    (path: string) => {
+      void window.worlder.openExternal(path).catch((error) => {
+        ws.pushToast(messageOf(error), 'error');
+      });
+    },
+    [ws.pushToast]
+  );
+
+  const persistPreferences = useCallback(
+    (patch: Parameters<typeof window.worlder.updatePreferences>[0]) => {
+      void window.worlder.updatePreferences(patch).catch((error) => {
+        ws.pushToast(messageOf(error), 'error');
+      });
+    },
+    [ws.pushToast]
+  );
+
+  const updateEditorPreferences = useCallback(
+    (patch: Partial<EditorPreferences>) => {
+      const next = normalizeEditorPreferences({
+        ...preferencesRef.current,
+        ...patch
+      });
+      preferencesRef.current = next;
+      setEditorPreferences(next);
+      persistPreferences({ editor: next });
+    },
+    [persistPreferences]
+  );
+
+  const resetEditorPreferences = useCallback(() => {
+    const next = { ...DEFAULT_EDITOR_PREFERENCES };
+    preferencesRef.current = next;
+    setEditorPreferences(next);
+    persistPreferences({ editor: next });
+  }, [persistPreferences]);
+
+  const revealWorld = useCallback(() => {
+    void window.worlder.revealWorld().catch((error) => {
+      ws.pushToast(messageOf(error), 'error');
+    });
+  }, [ws.pushToast]);
+
+  const handleCursor = useCallback((line: number | null, column: number | null) => {
+    setCursor(line && column ? { line, column } : null);
+  }, []);
+
+  const openNodeMenu = useCallback(
+    (event: React.MouseEvent, node: FileNode) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const primary: ContextMenuModel['primary'] = [];
+      const secondary: ContextMenuModel['primary'] = [];
+
+      if (node.kind === 'file') {
+        primary.push(
+          { label: '打开', icon: FileText, onSelect: () => void ws.openFile(node.path) },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameEntry(node.path, node.name)
+          },
+          { label: '复制路径', icon: Copy, onSelect: () => void copyText(node.path) },
+          {
+            label: '删除',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(node.path, node.name, false)
+          }
+        );
+        secondary.push(
+          { label: '在系统中显示', icon: FolderOpen, onSelect: () => revealEntry(node.path) }
+        );
+      } else {
+        primary.push(
+          {
+            label: '新建文档',
+            icon: FilePlus2,
+            onSelect: () => ws.askCreateEntry(node.path, 'file')
+          },
+          {
+            label: '新建文件夹',
+            icon: FolderPlus,
+            onSelect: () => ws.askCreateEntry(node.path, 'directory')
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameEntry(node.path, node.name)
+          },
+          {
+            label: '删除',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(node.path, node.name, true)
+          }
+        );
+        secondary.push(
+          { label: '在系统中显示', icon: FolderOpen, onSelect: () => revealEntry(node.path) },
+          { label: '复制路径', icon: Copy, onSelect: () => void copyText(node.path) },
+          {
+            label: '收起文件夹',
+            icon: ChevronsDownUp,
+            onSelect: () =>
+              ws.setExpanded((prev) => {
+                const next = new Set(prev);
+                next.delete(node.path);
+                return next;
+              })
+          }
+        );
+      }
+
+      setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
+    },
+    [copyText, revealEntry, ws]
+  );
+
+  const openBlankMenu = useCallback(
+    (event: React.MouseEvent, parentPath: string) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '新建文档',
+            icon: FilePlus2,
+            onSelect: () => ws.askCreateEntry(parentPath, 'file')
+          },
+          {
+            label: '新建文件夹',
+            icon: FolderPlus,
+            onSelect: () => ws.askCreateEntry(parentPath, 'directory')
+          },
+          {
+            label: '刷新',
+            icon: RefreshCw,
+            onSelect: () => {
+              if (ws.activeSectionId) {
+                void ws.loadTree(ws.activeSectionId);
+              }
+            }
+          }
+        ],
+        secondary: [
+          {
+            label: '全部折叠',
+            icon: ChevronsDownUp,
+            onSelect: () => ws.setExpanded(new Set())
+          },
+          {
+            label: '在系统中显示板块',
+            icon: FolderOpen,
+            onSelect: () => {
+              if (section) {
+                revealEntry(section.path);
+              }
+            }
+          }
+        ]
+      });
+    },
+    [revealEntry, section, ws]
+  );
+
+  const openGitChangeMenu = useCallback(
+    (event: React.MouseEvent, change: GitChange, staged: boolean) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '打开差异',
+            icon: FileDiff,
+            onSelect: () => ws.openDiffForChange(change.path, staged)
+          },
+          staged
+            ? {
+                label: '取消暂存',
+                icon: ArrowDownToLine,
+                onSelect: () => void ws.unstagePaths([change.path])
+              }
+            : {
+                label: '暂存',
+                icon: ArrowUpFromLine,
+                onSelect: () => void ws.stagePaths([change.path])
+              },
+          {
+            label: '丢弃',
+            icon: RotateCcw,
+            danger: true,
+            onSelect: () =>
+              ws.askDiscardPaths([change.path], `丢弃 ${change.path} 的更改?`)
+          },
+          { label: '复制路径', icon: Copy, onSelect: () => void copyText(change.path) }
+        ],
+        secondary: [
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(change.path)
+          }
+        ]
+      });
+    },
+    [copyText, revealEntry, ws]
+  );
+
+  const openCommitMenu = useCallback(
+    (event: React.MouseEvent, commit: GitCommit) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '打开差异',
+            icon: FileDiff,
+            onSelect: () => ws.openCommitDiff(commit.hash, commit.subject)
+          },
+          {
+            label: '复制哈希',
+            icon: Copy,
+            onSelect: () => void copyText(commit.hash)
+          },
+          {
+            label: '创建分支',
+            icon: GitBranch,
+            onSelect: () => ws.askCreateBranchAt(commit.hash, commit.subject)
+          },
+          {
+            label: '打标签',
+            icon: Tag,
+            onSelect: () => ws.askTagCommit(commit.hash, commit.subject)
+          }
+        ],
+        secondary: [
+          {
+            label: '检出此提交',
+            icon: GitCommitHorizontal,
+            onSelect: () => ws.askCheckoutCommit(commit.hash, commit.subject)
+          },
+          {
+            label: 'Cherry-pick',
+            icon: GitMerge,
+            onSelect: () => ws.askCherryPick(commit.hash, commit.subject)
+          },
+          {
+            label: 'Revert',
+            icon: Undo2,
+            onSelect: () => ws.askRevertCommit(commit.hash, commit.subject)
+          },
+          {
+            label: '复制提交信息',
+            icon: ClipboardCopy,
+            onSelect: () => void copyText(commit.subject)
+          }
+        ]
+      });
+    },
+    [copyText, ws]
+  );
+
+  const openTabMenu = useCallback(
+    (event: React.MouseEvent, tab: OpenTab) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const primary: ContextMenuModel['primary'] = [
+        { label: '关闭', icon: X, onSelect: () => ws.closeTab(tab.id) },
+        { label: '关闭其他', icon: XCircle, onSelect: () => ws.closeOtherTabs(tab.id) },
+        { label: '关闭全部', icon: XCircle, onSelect: () => ws.closeAllTabs() }
+      ];
+      if (tab.kind === 'file') {
+        primary.push({
+          label: '复制路径',
+          icon: Copy,
+          onSelect: () => void copyText(tab.path)
+        });
+      }
+      const secondary: ContextMenuModel['primary'] = [];
+      if (tab.kind === 'file') {
+        secondary.push({
+          label: '在系统中显示',
+          icon: FolderOpen,
+          onSelect: () => revealEntry(tab.path)
+        });
+      }
+      setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
+    },
+    [copyText, revealEntry, ws]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (ws.dialog || !world) {
+        return;
+      }
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.shiftKey && key === 'b') {
+        event.preventDefault();
+        ws.toggleHome();
+        return;
+      }
+      if (mod && event.shiftKey && key === 'f') {
+        event.preventDefault();
+        ws.openSearch();
+        return;
+      }
+      if (mod && event.shiftKey && key === 'g') {
+        event.preventDefault();
+        ws.openGit();
+        return;
+      }
+      if (mod && key === ',') {
+        event.preventDefault();
+        ws.openSettings();
+        return;
+      }
+      if (mod && key === 'w' && ws.activeTabId) {
+        event.preventDefault();
+        ws.closeTab(ws.activeTabId);
+        return;
+      }
+      if (mod && key === 's') {
+        event.preventDefault();
+        return;
+      }
+      if (event.altKey && event.key === '1') {
+        const first = world.sections.find((item) => item.implemented);
+        if (first) {
+          event.preventDefault();
+          ws.selectSection(first.id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [world, ws]);
+
+  const activeTab = ws.activeTab;
+  const workspaceContent = useMemo(() => {
+    if (!world) {
+      return null;
+    }
+    if (ws.panel === 'home') {
+      return (
+        <HomeView
+          world={world}
+          section={section}
+          recentFiles={ws.recentFiles}
+          gitStatus={ws.gitStatus}
+          onOpenSection={() => {
+            if (section) {
+              ws.selectSection(section.id);
+            }
+          }}
+          onOpenFile={(path) => void ws.openFile(path)}
+          onNewFile={(parentPath) => ws.askCreateEntry(parentPath, 'file')}
+          onOpenGit={ws.openGit}
+          onOpenSettings={ws.openSettings}
+          onOpenWorld={ws.openWorld}
+          onRevealWorld={revealWorld}
+        />
+      );
+    }
+    if (!activeTab) {
+      if (ws.panel === 'git') {
+        return (
+          <EmptyWorkspace
+            title="Git 面板已经打开"
+            description="点击一个提交或文件查看差异, 或者从左侧打开文档。"
+          />
+        );
+      }
+      if (ws.panel === 'search') {
+        return (
+          <EmptyWorkspace
+            title="搜索整个世界"
+            description="在左侧输入关键词, 点击结果即可在编辑器中打开。"
+          />
+        );
+      }
+      return (
+        <EmptyWorkspace
+          title={section ? `${section.title}板块` : '这个板块还没有文档'}
+          description="新建一个 Markdown 文档, 或从左侧文件树打开已有文件。"
+          actionLabel={section ? '新建文档' : undefined}
+          onAction={section ? () => ws.askCreateEntry(section.path, 'file') : undefined}
+        />
+      );
+    }
+    if (activeTab.kind === 'file') {
+      return (
+        <DocumentEditor
+          key={activeTab.id}
+          tab={activeTab}
+          onChange={(content) => ws.updateFileContent(activeTab.path, content)}
+          onSave={ws.saveFile}
+          onMode={(mode) => ws.setFileMode(activeTab.path, mode)}
+          onSetProperties={(show) => ws.setFileProperties(activeTab.path, show)}
+          onSetYamlSource={(show) => ws.setFileYamlSource(activeTab.path, show)}
+          onCursor={handleCursor}
+          onReveal={revealEntry}
+          onOpenExternal={openEntry}
+          onOpenPath={(path) => void ws.openFile(path)}
+          editorFontSize={editorPreferences.fontSize}
+          editorLineHeight={editorPreferences.lineHeight}
+        />
+      );
+    }
+    if (activeTab.kind === 'diff') {
+      return <DiffView tab={activeTab} onCopy={copyText} />;
+    }
+    if (activeTab.kind === 'history') {
+      return (
+        <GitHistoryView
+          commits={ws.gitLog}
+          loading={ws.gitLoading}
+          error={ws.gitError}
+          onOpenCommit={(hash, subject) => ws.openCommitDiff(hash, subject)}
+          onCommitMenu={openCommitMenu}
+          onRefresh={() => void ws.refreshGit()}
+        />
+      );
+    }
+    return (
+      <SettingsView
+        world={world}
+        versions={ws.versions}
+        platform={ws.platform}
+        gitVersion={ws.gitVersion}
+        gitStatus={ws.gitStatus}
+        identity={ws.gitIdentity}
+        onUpdateWorldTitle={ws.updateWorldTitle}
+        onUpdateSectionTitle={ws.updateSectionTitle}
+        onRevealWorld={revealWorld}
+        onOpenWorld={ws.openWorld}
+        onCloseWorld={() => void ws.closeWorld()}
+        onOpenGit={ws.openGit}
+        onInitGit={ws.initializeGit}
+        onSetIdentity={ws.setGitIdentity}
+        editorFontSize={editorPreferences.fontSize}
+        editorLineHeight={editorPreferences.lineHeight}
+        onEditorFontSizeChange={(fontSize) => updateEditorPreferences({ fontSize })}
+        onEditorLineHeightChange={(lineHeight) =>
+          updateEditorPreferences({ lineHeight })
+        }
+        onResetEditorPreferences={resetEditorPreferences}
+      />
+    );
+  }, [
+    activeTab,
+    copyText,
+    handleCursor,
+    openCommitMenu,
+    openEntry,
+    revealEntry,
+    section,
+    world,
+    ws
+  ]);
+
+  const explorer = useMemo(() => {
+    if (!world) {
+      return null;
+    }
+    if (ws.panel === 'search') {
+      return (
+        <SearchPanel
+          query={ws.searchQuery}
+          onQueryChange={ws.setSearchQuery}
+          response={ws.searchResponse}
+          loading={ws.searchLoading}
+          error={ws.searchError}
+          onOpen={(path, line) => void ws.openFile(path, line)}
+        />
+      );
+    }
+    if (ws.panel === 'git') {
+      return (
+        <GitPanel
+          world={world}
+          gitVersion={ws.gitVersion}
+          status={ws.gitStatus}
+          log={ws.gitLog}
+          branches={ws.gitBranches}
+          identity={ws.gitIdentity}
+          loading={ws.gitLoading}
+          error={ws.gitError}
+          onRefresh={() => void ws.refreshGit()}
+          onStage={(paths) => void ws.stagePaths(paths)}
+          onUnstage={(paths) => void ws.unstagePaths(paths)}
+          onDiscard={(paths, label) => ws.askDiscardPaths(paths, label)}
+          onCommit={ws.commitChanges}
+          onOpenDiff={ws.openDiffForChange}
+          onChangeMenu={openGitChangeMenu}
+          onOpenCommit={(hash, subject) => ws.openCommitDiff(hash, subject)}
+          onCommitMenu={openCommitMenu}
+          onOpenHistory={() => {
+            ws.openHistory();
+            void ws.refreshGit();
+          }}
+          onCreateBranch={ws.askCreateBranch}
+          onCheckoutBranch={(name) => void ws.checkoutBranch(name)}
+          onOpenSettings={ws.openSettings}
+          onInitGit={() => void ws.initializeGit()}
+        />
+      );
+    }
+    if (ws.panel === 'section') {
+      return (
+        <FileExplorer
+          section={section}
+          tree={ws.tree}
+          loading={ws.treeLoading}
+          error={ws.treeError}
+          expanded={ws.expanded}
+          selectedPath={ws.selectedPath}
+          activePath={activeTab?.kind === 'file' ? activeTab.path : null}
+          onToggleDirectory={(path) =>
+            ws.setExpanded((prev) => {
+              const next = new Set(prev);
+              if (next.has(path)) {
+                next.delete(path);
+              } else {
+                next.add(path);
+              }
+              return next;
+            })
+          }
+          onSelectPath={ws.setSelectedPath}
+          onOpenFile={(path) => void ws.openFile(path)}
+          onContextMenu={openNodeMenu}
+          onBlankContextMenu={openBlankMenu}
+          onNewFile={(parentPath) => ws.askCreateEntry(parentPath, 'file')}
+          onNewFolder={(parentPath) => ws.askCreateEntry(parentPath, 'directory')}
+          onRefresh={() => {
+            if (ws.activeSectionId) {
+              void ws.loadTree(ws.activeSectionId);
+            }
+          }}
+          onCollapseAll={() => ws.setExpanded(new Set())}
+        />
+      );
+    }
+    return null;
+  }, [
+    activeTab,
+    openBlankMenu,
+    openCommitMenu,
+    openGitChangeMenu,
+    openNodeMenu,
+    section,
+    world,
+    ws
+  ]);
+
+  const changeCount = ws.gitStatus
+    ? new Set(ws.gitStatus.changes.map((change) => change.path)).size
+    : 0;
+  const showExplorer = Boolean(world) && (ws.panel === 'section' || ws.panel === 'search' || ws.panel === 'git');
+
+  return (
+    <div className={`app platform-${ws.platform}${resizing ? ' resizing' : ''}`}>
+      <TitleBar
+        world={world}
+        activeTab={activeTab}
+        activeSectionTitle={ws.panel === 'section' ? section?.title ?? null : null}
+        panel={ws.panel}
+        onToggleHome={() => {
+          if (world) {
+            ws.toggleHome();
+          }
+        }}
+        onOpenSearch={() => world && ws.openSearch()}
+        onOpenGit={() => world && ws.openGit()}
+        onOpenSettings={() => world && ws.openSettings()}
+      />
+
+      {world ? (
+        <>
+          <div className="app-body">
+            <ActivityRail
+              world={world}
+              wide={ws.panel === 'home'}
+              panel={ws.panel}
+              activeSectionId={ws.activeSectionId}
+              changeCount={changeCount}
+              onSelectSection={ws.selectSection}
+              onGoHome={ws.toggleHome}
+              onOpenSearch={ws.openSearch}
+              onOpenGit={ws.openGit}
+              onOpenSettings={ws.openSettings}
+            />
+            {showExplorer && (
+              <div className="explorer-shell" style={{ width: explorerWidth }}>
+                {explorer}
+                <div
+                  className="explorer-resizer"
+                  role="separator"
+                  aria-orientation="vertical"
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    setResizing(true);
+                  }}
+                />
+              </div>
+            )}
+            <main className="workspace">
+              {ws.panel !== 'home' && (
+                <TabsBar
+                  tabs={ws.tabs}
+                  activeTabId={ws.activeTabId}
+                  onActivate={ws.activateTab}
+                  onClose={ws.closeTab}
+                  onContextMenu={openTabMenu}
+                />
+              )}
+              <div className={`workspace-content ${ws.panel === 'home' ? 'home' : ''}`}>
+                {workspaceContent}
+              </div>
+            </main>
+          </div>
+          <StatusBar
+            world={world}
+            gitStatus={ws.gitStatus}
+            activeTab={activeTab}
+            cursor={cursor}
+            onOpenGit={ws.openGit}
+          />
+        </>
+      ) : (
+        <WelcomeScreen
+          loading={!ws.boot && !ws.bootError}
+          error={ws.bootError ?? ws.welcomeError}
+          recent={ws.recent}
+          busy={ws.busy}
+          gitVersion={ws.gitVersion}
+          versions={ws.versions}
+          onCreate={() => void ws.createWorld()}
+          onOpen={() => void ws.openWorld()}
+          onOpenRecent={(path) => void ws.openRecentWorld(path)}
+        />
+      )}
+
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
+      <Dialog request={ws.dialog} onClose={ws.closeDialog} />
+      <Toasts toasts={ws.toasts} onRemove={ws.removeToast} />
+    </div>
+  );
+}

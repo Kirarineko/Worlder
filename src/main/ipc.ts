@@ -1,0 +1,287 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
+import { IPC } from '../shared/ipc';
+import type {
+  AppErrorPayload,
+  AppResult,
+  Bootstrap,
+  CreateEntryInput,
+  PreferencesPatch,
+  RenameEntryInput
+} from '../shared/types';
+import { AppError, errorMessage, toErrorPayload } from './errors';
+import { SettingsService } from './settings';
+import type { Workspace } from './workspace';
+
+interface IpcState {
+  gitVersion: string | null;
+  lastWorldError: string | null;
+}
+
+interface IpcDependencies {
+  workspace: Workspace;
+  settings: SettingsService;
+  state: IpcState;
+}
+
+type Handler<T> = (...args: unknown[]) => Promise<T> | T;
+
+function register<T>(channel: string, handler: Handler<T>): void {
+  ipcMain.handle(channel, async (_event, ...args): Promise<AppResult<T>> => {
+    try {
+      return { ok: true, value: await handler(...args) };
+    } catch (error) {
+      const payload: AppErrorPayload = toErrorPayload(error);
+      console.error(`[ipc] ${channel}: ${payload.message}`);
+      return { ok: false, error: payload };
+    }
+  });
+}
+
+function requireString(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw new AppError('INVALID_ARGUMENT', `${field} 必须是字符串`);
+  }
+  return value;
+}
+
+function requireStringArray(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new AppError('INVALID_ARGUMENT', `${field} 必须是字符串数组`);
+  }
+  return value as string[];
+}
+
+function requireObject(value: unknown, field: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('INVALID_ARGUMENT', `${field} 必须是对象`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function focusWindow(): BrowserWindow | null {
+  const windows = BrowserWindow.getAllWindows();
+  return windows[0] ?? null;
+}
+
+export function registerIpc({ workspace, settings, state }: IpcDependencies): void {
+  workspace.on('changed', (event) => {
+    if (event.paths.length > 0) {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send(IPC.eventWorldChanged, event);
+      }
+    }
+    if (event.gitChanged) {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send(IPC.eventGitChanged);
+      }
+    }
+  });
+
+  register(IPC.bootstrap, async (): Promise<Bootstrap> => {
+    const info = workspace.world.isOpen ? await workspace.world.info() : null;
+    return {
+      world: info,
+      recentWorlds: settings.recentWorlds(),
+      preferences: settings.preferences(),
+      gitVersion: state.gitVersion,
+      versions: {
+        app: app.getVersion(),
+        electron: process.versions.electron ?? '',
+        chrome: process.versions.chrome ?? '',
+        node: process.versions.node ?? ''
+      },
+      platform: process.platform,
+      lastWorldError: state.lastWorldError
+    };
+  });
+
+  register(IPC.createWorld, async () => {
+    const win = focusWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择空文件夹作为世界目录',
+      buttonLabel: '创建世界',
+      properties: ['openDirectory', 'createDirectory']
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    const info = await workspace.create(result.filePaths[0] as string);
+    settings.addRecent(info.root, info.title);
+    state.lastWorldError = null;
+    return info;
+  });
+
+  register(IPC.openWorld, async () => {
+    const win = focusWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '打开 Worlder 世界',
+      buttonLabel: '打开世界',
+      properties: ['openDirectory']
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    const info = await workspace.open(result.filePaths[0] as string);
+    settings.addRecent(info.root, info.title);
+    state.lastWorldError = null;
+    return info;
+  });
+
+  register(IPC.openWorldPath, async (path) => {
+    const info = await workspace.open(requireString(path, 'path'));
+    settings.addRecent(info.root, info.title);
+    state.lastWorldError = null;
+    return info;
+  });
+
+  register(IPC.closeWorld, () => {
+    workspace.close();
+  });
+
+  register(IPC.refreshWorld, () => workspace.world.reload());
+
+  register(IPC.listTree, async (sectionId) => {
+    return workspace.world.listTree(requireString(sectionId, 'sectionId'));
+  });
+
+  register(IPC.readFile, async (path) => workspace.world.readFile(requireString(path, 'path')));
+
+  register(IPC.writeFile, async (path, content) =>
+    workspace.world.writeFile(requireString(path, 'path'), requireString(content, 'content'))
+  );
+
+  register(IPC.createEntry, async (input) => {
+    const value = requireObject(input, 'input');
+    const entry: CreateEntryInput = {
+      parentPath: requireString(value.parentPath, 'parentPath'),
+      name: requireString(value.name, 'name'),
+      kind: value.kind === 'directory' ? 'directory' : 'file'
+    };
+    return workspace.world.createEntry(entry);
+  });
+
+  register(IPC.renameEntry, async (input) => {
+    const value = requireObject(input, 'input');
+    const entry: RenameEntryInput = {
+      path: requireString(value.path, 'path'),
+      name: requireString(value.name, 'name')
+    };
+    return workspace.world.renameEntry(entry);
+  });
+
+  register(IPC.deleteEntry, async (path) =>
+    workspace.world.deleteEntry(requireString(path, 'path'))
+  );
+
+  register(IPC.revealEntry, async (path) =>
+    workspace.world.revealEntry(requireString(path, 'path'))
+  );
+
+  register(IPC.openExternal, async (path) =>
+    workspace.world.openExternal(requireString(path, 'path'))
+  );
+
+  register(IPC.revealWorld, () => workspace.world.revealWorld());
+
+  register(IPC.copyText, (text) => {
+    const value = requireString(text, 'text');
+    clipboard.writeText(value.slice(0, 1_000_000));
+  });
+
+  register(IPC.updateWorldTitle, async (title) => {
+    const info = await workspace.world.updateTitle(requireString(title, 'title'));
+    settings.updateTitle(info.root, info.title);
+    return info;
+  });
+
+  register(IPC.updateSectionTitle, async (sectionId, title) =>
+    workspace.world.updateSectionTitle(
+      requireString(sectionId, 'sectionId'),
+      requireString(title, 'title')
+    )
+  );
+
+  register(IPC.search, async (query) => workspace.world.search(requireString(query, 'query')));
+
+  register(IPC.recentFiles, () =>
+    workspace.world.isOpen ? settings.recentFiles(workspace.world.root) : []
+  );
+
+  register(IPC.setRecentFiles, async (files) => {
+    if (!workspace.world.isOpen) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    settings.setRecentFiles(
+      workspace.world.root,
+      requireStringArray(files, 'files')
+    );
+  });
+
+  register(IPC.updatePreferences, (patch) => {
+    const value = requireObject(patch, 'patch');
+    return settings.updatePreferences(value as PreferencesPatch);
+  });
+
+  register(IPC.gitStatus, () => workspace.git.status());
+  register(IPC.gitLog, async (limit) =>
+    workspace.git.log(typeof limit === 'number' ? limit : 300)
+  );
+  register(IPC.gitBranches, () => workspace.git.branches());
+  register(IPC.gitStage, async (paths) =>
+    workspace.git.stage(requireStringArray(paths, 'paths'))
+  );
+  register(IPC.gitUnstage, async (paths) =>
+    workspace.git.unstage(requireStringArray(paths, 'paths'))
+  );
+  register(IPC.gitDiscard, async (paths) =>
+    workspace.git.discard(requireStringArray(paths, 'paths'))
+  );
+  register(IPC.gitCommit, async (message, amend) =>
+    workspace.git.commit(requireString(message, 'message'), Boolean(amend))
+  );
+  register(IPC.gitFileDiff, async (path, staged) =>
+    workspace.git.fileDiff(requireString(path, 'path'), Boolean(staged))
+  );
+  register(IPC.gitCommitDiff, async (hash) =>
+    workspace.git.commitDiff(requireString(hash, 'hash'))
+  );
+  register(IPC.gitCreateBranch, async (name) =>
+    workspace.git.createBranch(requireString(name, 'name'))
+  );
+  register(IPC.gitCreateBranchAt, async (name, startPoint) =>
+    workspace.git.createBranchAt(
+      requireString(name, 'name'),
+      requireString(startPoint, 'startPoint')
+    )
+  );
+  register(IPC.gitCheckoutBranch, async (name) =>
+    workspace.git.checkoutBranch(requireString(name, 'name'))
+  );
+  register(IPC.gitCheckoutCommit, async (hash) =>
+    workspace.git.checkoutCommit(requireString(hash, 'hash'))
+  );
+  register(IPC.gitTagCommit, async (hash, name) =>
+    workspace.git.tagCommit(requireString(hash, 'hash'), requireString(name, 'name'))
+  );
+  register(IPC.gitCherryPick, async (hash) =>
+    workspace.git.cherryPick(requireString(hash, 'hash'))
+  );
+  register(IPC.gitRevert, async (hash) =>
+    workspace.git.revert(requireString(hash, 'hash'))
+  );
+  register(IPC.gitInit, () => workspace.git.init());
+  register(IPC.gitIdentity, () => workspace.git.identity());
+  register(IPC.gitSetIdentity, async (name, email) =>
+    workspace.git.setIdentity(requireString(name, 'name'), requireString(email, 'email'))
+  );
+}
+
+export function logStartupError(error: unknown): void {
+  console.error('Startup error:', errorMessage(error));
+}

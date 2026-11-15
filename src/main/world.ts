@@ -1,0 +1,831 @@
+import { existsSync } from 'node:fs';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  writeFile
+} from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { shell } from 'electron';
+import { SECTION_IMPLEMENTED } from '../shared/ipc';
+import {
+  dirnameWorldPath,
+  normalizeWorldPath,
+  toPosixPath,
+  validateEntryName
+} from '../shared/paths';
+import type {
+  CreateEntryInput,
+  FileNode,
+  FileReadResult,
+  RenameEntryInput,
+  SearchMatch,
+  SearchResponse,
+  SectionInfo,
+  SectionPreset,
+  WorldConfig,
+  WorldInfo,
+  WorldSectionConfig
+} from '../shared/types';
+import { AppError } from './errors';
+import { isImagePath, mimeForPath } from './mime';
+
+const PRESETS = new Set<SectionPreset>(['basic', 'character', 'city', 'history', 'creature', 'map']);
+const IGNORED_NAMES = new Set(['.git', '.worlder', 'node_modules', '.DS_Store', 'Thumbs.db']);
+const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+const MAX_TREE_NODES = 8000;
+const MAX_SEARCH_FILES = 3000;
+const MAX_SEARCH_RESULTS = 300;
+const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+function isSkipped(name: string): boolean {
+  return IGNORED_NAMES.has(name);
+}
+
+function sortNodes(a: FileNode, b: FileNode): number {
+  if (a.kind !== b.kind) {
+    return a.kind === 'directory' ? -1 : 1;
+  }
+  return collator.compare(a.name, b.name);
+}
+
+function isWithin(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function checkTitle(title: string): string {
+  const value = title.trim();
+  if (!value) {
+    throw new AppError('TITLE_EMPTY', '标题不能为空');
+  }
+  if (value.length > 120) {
+    throw new AppError('TITLE_TOO_LONG', '标题不能超过 120 个字符');
+  }
+  if (/[\r\n\t]/.test(value)) {
+    throw new AppError('TITLE_INVALID', '标题不能包含换行或制表符');
+  }
+  return value;
+}
+
+function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('WORLD_INVALID', 'worlder.json 必须是一个对象');
+  }
+  const raw = value as Record<string, unknown>;
+  if (raw.schemaVersion !== 1) {
+    throw new AppError('WORLD_VERSION', '不支持的 worlder.json 版本');
+  }
+  const title =
+    typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : fallbackTitle;
+  const rawSections = Array.isArray(raw.sections) ? raw.sections : [];
+  const ids = new Set<string>();
+  const paths = new Set<string>();
+
+  const sections: WorldSectionConfig[] = rawSections.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new AppError('WORLD_INVALID', `第 ${index + 1} 个板块格式无效`);
+    }
+    const section = item as Record<string, unknown>;
+    const id = typeof section.id === 'string' ? section.id.trim() : '';
+    if (!id) {
+      throw new AppError('WORLD_INVALID', `第 ${index + 1} 个板块缺少 id`);
+    }
+    if (ids.has(id)) {
+      throw new AppError('WORLD_INVALID', `板块 id 重复: ${id}`);
+    }
+    ids.add(id);
+
+    const preset = typeof section.preset === 'string' ? section.preset : '';
+    if (!PRESETS.has(preset as SectionPreset)) {
+      throw new AppError('WORLD_INVALID', `不支持的板块预设: ${preset || '空'}`);
+    }
+
+    const sectionTitle =
+      typeof section.title === 'string' && section.title.trim()
+        ? section.title.trim()
+        : id;
+
+    let sectionPath: string;
+    try {
+      sectionPath = normalizeWorldPath(String(section.path ?? ''));
+    } catch {
+      throw new AppError('WORLD_INVALID', `板块 ${sectionTitle} 的目录无效`);
+    }
+    if (sectionPath === '.git' || sectionPath === '.worlder') {
+      throw new AppError('WORLD_INVALID', `板块 ${sectionTitle} 使用了保留目录`);
+    }
+    if (paths.has(sectionPath)) {
+      throw new AppError('WORLD_INVALID', `板块目录重复: ${sectionPath}`);
+    }
+    paths.add(sectionPath);
+
+    const order = typeof section.order === 'number' && Number.isFinite(section.order)
+      ? section.order
+      : index;
+    const result: WorldSectionConfig = {
+      id,
+      preset: preset as SectionPreset,
+      title: sectionTitle,
+      path: sectionPath,
+      order
+    };
+    if (typeof section.baseFile === 'string' && section.baseFile.trim()) {
+      if (/[\\/]/.test(section.baseFile)) {
+        throw new AppError('WORLD_INVALID', 'baseFile 只能是一个文件名');
+      }
+      result.baseFile = section.baseFile.trim();
+    }
+    if (typeof section.calendar === 'string' && section.calendar.trim()) {
+      if (/[\\/]/.test(section.calendar)) {
+        throw new AppError('WORLD_INVALID', 'calendar 只能是一个文件名');
+      }
+      result.calendar = section.calendar.trim();
+    }
+    if (Array.isArray(section.levels)) {
+      const levels = section.levels.filter((level): level is string => typeof level === 'string');
+      if (levels.length !== 7) {
+        throw new AppError('WORLD_INVALID', 'levels 必须包含 7 个层级名称');
+      }
+      result.levels = levels;
+    }
+    return result;
+  });
+
+  sections.sort((a, b) => a.order - b.order);
+  return { schemaVersion: 1, title, sections };
+}
+
+export class WorldService {
+  private rootPath: string | null = null;
+  private realRoot: string | null = null;
+  private config: WorldConfig | null = null;
+  private configFilePath: string | null = null;
+  private rawConfig: Record<string, unknown> | null = null;
+  private rawSections = new Map<string, Record<string, unknown>>();
+
+  get root(): string {
+    if (!this.rootPath) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    return this.rootPath;
+  }
+
+  get worldConfig(): WorldConfig {
+    if (!this.config) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    return this.config;
+  }
+
+  get isOpen(): boolean {
+    return this.rootPath !== null;
+  }
+
+  async open(rootInput: string): Promise<WorldInfo> {
+    const displayRoot = resolve(rootInput);
+    let realRoot: string;
+    try {
+      realRoot = await realpath(displayRoot);
+      const info = await stat(realRoot);
+      if (!info.isDirectory()) {
+        throw new Error('not a directory');
+      }
+    } catch {
+      throw new AppError('WORLD_NOT_FOUND', '无法打开这个目录');
+    }
+
+    const configPath = join(realRoot, 'worlder.json');
+    if (!existsSync(configPath)) {
+      throw new AppError('WORLD_NOT_FOUND', '这个文件夹不是 Worlder 世界, 缺少 worlder.json');
+    }
+
+    let realConfigPath: string;
+    try {
+      realConfigPath = await realpath(configPath);
+    } catch {
+      throw new AppError('WORLD_INVALID', '无法读取 worlder.json');
+    }
+    if (!isWithin(realRoot, realConfigPath)) {
+      throw new AppError('PATH_ESCAPE', 'worlder.json 不能指向世界目录外');
+    }
+
+    const rawText = await readFile(realConfigPath, 'utf8');
+    let rawValue: unknown;
+    try {
+      rawValue = JSON.parse(rawText);
+    } catch (error) {
+      throw new AppError(
+        'WORLD_INVALID',
+        'worlder.json 不是有效的 JSON',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+
+    const config = parseWorldConfig(rawValue, basename(realRoot));
+    this.rootPath = displayRoot;
+    this.realRoot = realRoot;
+    this.config = config;
+    this.configFilePath = realConfigPath;
+    this.rawConfig = rawValue as Record<string, unknown>;
+    this.rawSections.clear();
+    for (const item of (rawValue as { sections?: unknown[] }).sections ?? []) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const id = (item as Record<string, unknown>).id;
+        if (typeof id === 'string') {
+          this.rawSections.set(id, item as Record<string, unknown>);
+        }
+      }
+    }
+    return this.info();
+  }
+
+  async create(rootInput: string): Promise<WorldInfo> {
+    const displayRoot = resolve(rootInput);
+    if (existsSync(displayRoot)) {
+      const info = await stat(displayRoot);
+      if (!info.isDirectory()) {
+        throw new AppError('WORLD_CREATE_FAILED', '选中的路径不是文件夹');
+      }
+      const entries = await readdir(displayRoot);
+      const meaningful = entries.filter(
+        (name) => name !== '.DS_Store' && name !== 'Thumbs.db'
+      );
+      if (meaningful.length > 0) {
+        throw new AppError('WORLD_NOT_EMPTY', '请选择空文件夹作为世界目录');
+      }
+    } else {
+      await mkdir(displayRoot, { recursive: true });
+    }
+
+    const title = basename(displayRoot) || '未命名世界';
+    const config: WorldConfig = {
+      schemaVersion: 1,
+      title,
+      sections: [
+        {
+          id: 'sec_basic',
+          preset: 'basic',
+          title: '基础',
+          path: '基础',
+          order: 0
+        }
+      ]
+    };
+    const sectionRoot = join(displayRoot, '基础');
+    await mkdir(sectionRoot, { recursive: true });
+    await mkdir(join(displayRoot, '.worlder', 'cache'), { recursive: true });
+
+    const configText = JSON.stringify(config, null, 2) + '\n';
+    await writeFile(join(displayRoot, 'worlder.json'), configText, 'utf8');
+    await writeFile(
+      join(displayRoot, '.gitignore'),
+      '.worlder/\n.DS_Store\nThumbs.db\n',
+      'utf8'
+    );
+    await writeFile(
+      join(sectionRoot, '欢迎.md'),
+      `---\ntitle: 欢迎\n---\n\n# 欢迎来到 ${title}\n\n这里是你的世界。新建文档, 写下第一条设定。\n`,
+      'utf8'
+    );
+
+    return this.open(displayRoot);
+  }
+
+  close(): void {
+    this.rootPath = null;
+    this.realRoot = null;
+    this.config = null;
+    this.configFilePath = null;
+    this.rawConfig = null;
+    this.rawSections.clear();
+  }
+
+  async reload(): Promise<WorldInfo> {
+    if (!this.rootPath) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    return this.open(this.rootPath);
+  }
+
+  private configPath(): string {
+    return this.configFilePath ?? join(this.root, 'worlder.json');
+  }
+
+  private writeConfigFile(): Promise<void> {
+    const config = this.worldConfig;
+    const sections = config.sections.map((section) => ({
+      ...(this.rawSections.get(section.id) ?? {}),
+      ...section
+    }));
+    const payload = {
+      ...(this.rawConfig ?? {}),
+      schemaVersion: 1,
+      title: config.title,
+      sections
+    };
+    return writeFile(this.configPath(), JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  }
+
+  private sortedSections(): WorldSectionConfig[] {
+    return [...this.worldConfig.sections].sort((a, b) => a.order - b.order);
+  }
+
+  async info(): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    const sections: SectionInfo[] = [];
+    for (const section of this.sortedSections()) {
+      const abs = join(this.root, ...section.path.split('/'));
+      let exists = false;
+      try {
+        exists = (await stat(abs)).isDirectory();
+        if (exists) {
+          const real = await realpath(abs);
+          if (!isWithin(this.realRoot ?? this.root, real)) {
+            exists = false;
+          }
+        }
+      } catch {
+        exists = false;
+      }
+      const entryCount = exists && section.preset === 'basic' ? await this.countFiles(abs) : 0;
+      sections.push({
+        ...section,
+        exists,
+        implemented: SECTION_IMPLEMENTED.has(section.preset),
+        entryCount
+      });
+    }
+    return { root: this.root, title: config.title, sections };
+  }
+
+  private async countFiles(dir: string, limit = 5000): Promise<number> {
+    let count = 0;
+    const walk = async (current: string): Promise<void> => {
+      if (count >= limit) {
+        return;
+      }
+      let entries;
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (count >= limit || isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        if (entry.isDirectory()) {
+          await walk(join(current, entry.name));
+        } else if (entry.isFile()) {
+          count += 1;
+        }
+      }
+    };
+    await walk(dir);
+    return count;
+  }
+
+  private absWorldPath(rel: string): string {
+    const normalized = normalizeWorldPath(rel);
+    return join(this.root, ...normalized.split('/'));
+  }
+
+  private assertInside(parent: string, child: string): void {
+    if (!isWithin(parent, child)) {
+      throw new AppError('PATH_ESCAPE', '路径越界');
+    }
+  }
+
+  private async assertRealPathInside(abs: string, mustExist: boolean): Promise<string> {
+    const root = this.root;
+    if (mustExist) {
+      let real: string;
+      try {
+        real = await realpath(abs);
+      } catch {
+        throw new AppError('PATH_NOT_FOUND', '文件或目录不存在');
+      }
+      const realRoot = this.realRoot ?? (await realpath(root));
+      this.assertInside(realRoot, real);
+      return real;
+    }
+    const parent = dirname(abs);
+    let realParent: string;
+    try {
+      realParent = await realpath(parent);
+    } catch {
+      throw new AppError('PATH_NOT_FOUND', '上级目录不存在');
+    }
+    const realRoot = this.realRoot ?? (await realpath(root));
+    this.assertInside(realRoot, realParent);
+    return join(realParent, basename(abs));
+  }
+
+  private sectionByPath(rel: string): WorldSectionConfig {
+    const normalized = normalizeWorldPath(rel);
+    const abs = join(this.root, ...normalized.split('/'));
+    const sections = this.sortedSections();
+    for (const section of sections) {
+      const sectionAbs = join(this.root, ...section.path.split('/'));
+      if (isWithin(sectionAbs, abs)) {
+        return section;
+      }
+    }
+    throw new AppError('PATH_OUTSIDE_SECTION', '路径不在任何板块目录内');
+  }
+
+  private async sectionRoot(sectionId: string): Promise<{ section: WorldSectionConfig; abs: string }> {
+    const section = this.sortedSections().find((item) => item.id === sectionId);
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    const abs = join(this.root, ...section.path.split('/'));
+    this.assertInside(this.root, abs);
+    return { section, abs };
+  }
+
+  async listTree(sectionId: string): Promise<FileNode[]> {
+    const { section, abs } = await this.sectionRoot(sectionId);
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      return [];
+    }
+    if (!info.isDirectory()) {
+      return [];
+    }
+    await this.assertRealPathInside(abs, true);
+    let remaining = MAX_TREE_NODES;
+    const walk = async (dir: string, relDir: string): Promise<FileNode[]> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      const nodes: FileNode[] = [];
+      for (const entry of entries) {
+        if (remaining <= 0) {
+          break;
+        }
+        if (isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+        const childAbs = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          remaining -= 1;
+          const children = await walk(childAbs, rel);
+          nodes.push({
+            name: entry.name,
+            path: toPosixPath(rel),
+            kind: 'directory',
+            size: 0,
+            mtime: 0,
+            children
+          });
+        } else if (entry.isFile()) {
+          remaining -= 1;
+          let fileStat;
+          try {
+            fileStat = await stat(childAbs);
+          } catch {
+            continue;
+          }
+          nodes.push({
+            name: entry.name,
+            path: toPosixPath(rel),
+            kind: 'file',
+            size: fileStat.size,
+            mtime: fileStat.mtimeMs
+          });
+        }
+      }
+      nodes.sort(sortNodes);
+      return nodes;
+    };
+    const prelude = section.path;
+    const nodes = await walk(abs, prelude);
+    return nodes;
+  }
+
+  async readFile(relInput: string): Promise<FileReadResult> {
+    const rel = normalizeWorldPath(relInput);
+    this.sectionByPath(rel);
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const info = await stat(abs);
+    if (!info.isFile()) {
+      throw new AppError('NOT_A_FILE', '这不是文件');
+    }
+    if (isImagePath(abs)) {
+      return {
+        path: rel,
+        kind: 'image',
+        size: info.size,
+        mtime: info.mtimeMs,
+        mime: mimeForPath(abs)
+      };
+    }
+    if (info.size > MAX_TEXT_BYTES) {
+      return { path: rel, kind: 'too-large', size: info.size, mtime: info.mtimeMs };
+    }
+    const buffer = await readFile(abs);
+    if (buffer.subarray(0, 8192).includes(0)) {
+      return {
+        path: rel,
+        kind: 'binary',
+        size: info.size,
+        mtime: info.mtimeMs,
+        mime: mimeForPath(abs)
+      };
+    }
+    let content = buffer.toString('utf8');
+    if (content.startsWith('\uFEFF')) {
+      content = content.slice(1);
+    }
+    return {
+      path: rel,
+      kind: 'text',
+      size: info.size,
+      mtime: info.mtimeMs,
+      content
+    };
+  }
+
+  async writeFile(relInput: string, content: string): Promise<{ mtime: number }> {
+    const rel = normalizeWorldPath(relInput);
+    this.sectionByPath(rel);
+    if (typeof content !== 'string') {
+      throw new AppError('CONTENT_INVALID', '文件内容无效');
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_TEXT_BYTES * 2) {
+      throw new AppError('FILE_TOO_LARGE', '文件过大, 无法保存');
+    }
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const info = await stat(abs);
+    if (!info.isFile()) {
+      throw new AppError('NOT_A_FILE', '这不是文件');
+    }
+    await writeFile(abs, content, 'utf8');
+    const next = await stat(abs);
+    return { mtime: next.mtimeMs };
+  }
+
+  async createEntry(input: CreateEntryInput): Promise<{ path: string }> {
+    const parentRel = normalizeWorldPath(input.parentPath);
+    this.sectionByPath(parentRel);
+    const nameError = validateEntryName(input.name);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    const parentAbs = await this.assertRealPathInside(this.absWorldPath(parentRel), true);
+    const parentInfo = await stat(parentAbs);
+    if (!parentInfo.isDirectory()) {
+      throw new AppError('NOT_A_DIRECTORY', '上级路径不是目录');
+    }
+    const targetRel = `${parentRel}/${input.name}`;
+    this.sectionByPath(targetRel);
+    const targetAbs = join(parentAbs, input.name);
+    this.assertInside(this.root, targetAbs);
+    if (existsSync(targetAbs)) {
+      throw new AppError('ENTRY_EXISTS', '同名文件或目录已存在');
+    }
+    if (input.kind === 'directory') {
+      await mkdir(targetAbs);
+    } else {
+      await writeFile(targetAbs, '', { encoding: 'utf8', flag: 'wx' });
+    }
+    return { path: toPosixPath(targetRel) };
+  }
+
+  async renameEntry(input: RenameEntryInput): Promise<{ path: string }> {
+    const rel = normalizeWorldPath(input.path);
+    const section = this.sectionByPath(rel);
+    if (rel === section.path) {
+      throw new AppError('PROTECTED_PATH', '不能重命名板块目录');
+    }
+    const nameError = validateEntryName(input.name);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const targetRel = `${dirnameWorldPath(rel)}/${input.name}`;
+    this.sectionByPath(targetRel);
+    const targetAbs = join(dirname(abs), input.name);
+    this.assertInside(this.root, targetAbs);
+    if (existsSync(targetAbs)) {
+      throw new AppError('ENTRY_EXISTS', '同名文件或目录已存在');
+    }
+    await rename(abs, targetAbs);
+    return { path: toPosixPath(targetRel) };
+  }
+
+  async deleteEntry(relInput: string): Promise<void> {
+    const rel = normalizeWorldPath(relInput);
+    const section = this.sectionByPath(rel);
+    if (rel === section.path) {
+      throw new AppError('PROTECTED_PATH', '不能删除板块目录');
+    }
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    try {
+      await shell.trashItem(abs);
+    } catch (error) {
+      throw new AppError(
+        'TRASH_FAILED',
+        '无法移到回收站',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+  }
+
+  async revealEntry(relInput: string): Promise<void> {
+    const rel = normalizeWorldPath(relInput);
+    this.sectionByPath(rel);
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    shell.showItemInFolder(abs);
+  }
+
+  async openExternal(relInput: string): Promise<void> {
+    const rel = normalizeWorldPath(relInput);
+    this.sectionByPath(rel);
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const result = await shell.openPath(abs);
+    if (result) {
+      throw new AppError('OPEN_FAILED', '无法打开这个文件', result);
+    }
+  }
+
+  async revealWorld(): Promise<void> {
+    const result = await shell.openPath(this.root);
+    if (result) {
+      throw new AppError('OPEN_FAILED', '无法打开世界目录', result);
+    }
+  }
+
+  async updateTitle(title: string): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    config.title = checkTitle(title);
+    await this.writeConfigFile();
+    return this.info();
+  }
+
+  async updateSectionTitle(sectionId: string, title: string): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    const section = config.sections.find((item) => item.id === sectionId);
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    section.title = checkTitle(title);
+    await this.writeConfigFile();
+    return this.info();
+  }
+
+  async search(queryInput: string): Promise<SearchResponse> {
+    if (queryInput.length > 200) {
+      throw new AppError('QUERY_TOO_LONG', '搜索词不能超过 200 个字符');
+    }
+    const query = queryInput.trim().toLowerCase();
+    if (!query) {
+      return { matches: [], fileCount: 0, truncated: false };
+    }
+    const files: Array<{ rel: string; abs: string }> = [];
+    let fileBudget = MAX_SEARCH_FILES;
+    const walk = async (dir: string, relDir: string): Promise<void> => {
+      if (fileBudget <= 0) {
+        return;
+      }
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (fileBudget <= 0) {
+          return;
+        }
+        if (isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+        const abs = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(abs, rel);
+        } else if (entry.isFile()) {
+          if (isImagePath(abs)) {
+            continue;
+          }
+          fileBudget -= 1;
+          files.push({ rel: toPosixPath(rel), abs });
+        }
+      }
+    };
+    for (const section of this.sortedSections()) {
+      const abs = join(this.root, ...section.path.split('/'));
+      if (!existsSync(abs)) {
+        continue;
+      }
+      try {
+        const real = await realpath(abs);
+        if (!isWithin(this.realRoot ?? this.root, real)) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      await walk(abs, section.path);
+    }
+
+    const matches: SearchMatch[] = [];
+    const seenFiles = new Set<string>();
+    let truncated = false;
+    for (const file of files) {
+      if (matches.length >= MAX_SEARCH_RESULTS) {
+        truncated = true;
+        break;
+      }
+      let info;
+      try {
+        info = await stat(file.abs);
+      } catch {
+        continue;
+      }
+      if (info.size > MAX_SEARCH_FILE_BYTES) {
+        continue;
+      }
+      let content: string;
+      try {
+        const buffer = await readFile(file.abs);
+        if (buffer.subarray(0, 8192).includes(0)) {
+          continue;
+        }
+        content = buffer.toString('utf8');
+      } catch {
+        continue;
+      }
+      const lines = content.split(/\r?\n/);
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index] ?? '';
+        const column = line.toLowerCase().indexOf(query);
+        if (column === -1) {
+          continue;
+        }
+        seenFiles.add(file.rel);
+        matches.push({
+          path: file.rel,
+          line: index + 1,
+          column: column + 1,
+          text: line.trim().slice(0, 400)
+        });
+        if (matches.length >= MAX_SEARCH_RESULTS) {
+          truncated = true;
+          break;
+        }
+      }
+    }
+    return { matches, fileCount: seenFiles.size, truncated };
+  }
+
+  async resolveAsset(relInput: string): Promise<{ abs: string; mime: string }> {
+    const rel = normalizeWorldPath(relInput);
+    this.sectionByPath(rel);
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const info = await stat(abs);
+    if (!info.isFile()) {
+      throw new AppError('NOT_A_FILE', '不是文件');
+    }
+    return { abs, mime: mimeForPath(abs) };
+  }
+
+  sectionPathFor(relInput: string): string {
+    return this.sectionByPath(relInput).path;
+  }
+
+  fileExists(relInput: string): boolean {
+    try {
+      return existsSync(this.absWorldPath(relInput));
+    } catch {
+      return false;
+    }
+  }
+
+  sectionRootAbsolute(sectionId: string): string {
+    const section = this.sortedSections().find((item) => item.id === sectionId);
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    return join(this.root, ...section.path.split('/'));
+  }
+
+  async pathInfo(relInput: string): Promise<{ path: string; exists: boolean; directory: boolean }> {
+    const rel = normalizeWorldPath(relInput);
+    const abs = this.absWorldPath(rel);
+    try {
+      const info = await stat(abs);
+      return { path: rel, exists: true, directory: info.isDirectory() };
+    } catch {
+      return { path: rel, exists: false, directory: false };
+    }
+  }
+}

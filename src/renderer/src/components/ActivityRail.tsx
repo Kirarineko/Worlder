@@ -1,0 +1,186 @@
+import {
+  BookOpen,
+  Building2,
+  Bug,
+  Clock3,
+  GitBranch,
+  LayoutGrid,
+  Map,
+  PanelLeftClose,
+  Search,
+  Settings,
+  Users
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { SectionPreset, WorldInfo } from '@shared/types';
+import type { Panel } from '../state/types';
+
+const PRESET_ICONS: Record<SectionPreset, LucideIcon> = {
+  basic: BookOpen,
+  character: Users,
+  city: Building2,
+  history: Clock3,
+  creature: Bug,
+  map: Map
+};
+
+interface Props {
+  world: WorldInfo;
+  wide: boolean;
+  panel: Panel;
+  activeSectionId: string | null;
+  changeCount: number;
+  onSelectSection: (id: string) => void;
+  onGoHome: () => void;
+  onOpenSearch: () => void;
+  onOpenGit: () => void;
+  onOpenSettings: () => void;
+}
+
+export function ActivityRail({
+  world,
+  wide,
+  panel,
+  activeSectionId,
+  changeCount,
+  onSelectSection,
+  onGoHome,
+  onOpenSearch,
+  onOpenGit,
+  onOpenSettings
+}: Props) {
+  const navItems = [
+    { id: 'search' as const, label: '搜索', icon: Search, onClick: onOpenSearch },
+    { id: 'git' as const, label: 'Git', icon: GitBranch, onClick: onOpenGit },
+    { id: 'settings' as const, label: '设置', icon: Settings, onClick: onOpenSettings }
+  ];
+
+  return (
+    <nav className={`rail ${wide ? 'wide' : 'narrow'}`} aria-label="主导航">
+      {wide ? (
+        <>
+          <div className="rail-heading">
+            <div>
+              <div className="rail-eyebrow">世界</div>
+              <div className="rail-world-title" title={world.title}>
+                {world.title}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              title="收起侧栏"
+              onClick={onGoHome}
+            >
+              <PanelLeftClose size={16} />
+            </button>
+          </div>
+          <div className="rail-label">板块</div>
+          <div className="rail-sections">
+            {world.sections.map((section) => {
+              const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
+              const active = panel === 'section' && activeSectionId === section.id;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  className={`rail-row ${active ? 'active' : ''} ${section.implemented ? '' : 'muted'}`}
+                  onClick={() => onSelectSection(section.id)}
+                  title={section.implemented ? section.title : '这个板块还没有实现'}
+                >
+                  <span className="rail-row-icon">
+                    <Icon size={17} />
+                  </span>
+                  <span className="rail-row-main">
+                    <span className="rail-row-title">{section.title}</span>
+                    <span className="rail-row-sub">
+                      {section.exists ? `${section.entryCount} 个文件` : '目录缺失'}
+                      {!section.implemented && ' · 待实现'}
+                    </span>
+                  </span>
+                  {active && <span className="rail-active-dot" />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="rail-spacer" />
+          <div className="rail-label">工具</div>
+          <div className="rail-sections">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = panel === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`rail-row compact ${active ? 'active' : ''}`}
+                  onClick={item.onClick}
+                >
+                  <span className="rail-row-icon">
+                    <Icon size={16} />
+                  </span>
+                  <span className="rail-row-main">
+                    <span className="rail-row-title">{item.label}</span>
+                  </span>
+                  {item.id === 'git' && changeCount > 0 && (
+                    <span className="rail-badge">{changeCount}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="rail-footer">
+            <span className="rail-footer-text">本地世界 · Git 工作区</span>
+          </div>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className={`rail-icon ${panel === 'home' ? 'active' : ''}`}
+            title="世界概览"
+            onClick={onGoHome}
+          >
+            <LayoutGrid size={18} />
+          </button>
+          <div className="rail-separator" />
+          <div className="rail-icons">
+            {world.sections.map((section) => {
+              const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
+              const active = panel === 'section' && activeSectionId === section.id;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  className={`rail-icon ${active ? 'active' : ''} ${section.implemented ? '' : 'muted'}`}
+                  title={section.title}
+                  onClick={() => onSelectSection(section.id)}
+                >
+                  <Icon size={19} />
+                </button>
+              );
+            })}
+          </div>
+          <div className="rail-spacer" />
+          <div className="rail-icons">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`rail-icon ${panel === item.id ? 'active' : ''}`}
+                  title={item.label}
+                  onClick={item.onClick}
+                >
+                  <Icon size={18} />
+                  {item.id === 'git' && changeCount > 0 && <span className="rail-dot" />}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </nav>
+  );
+}

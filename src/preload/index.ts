@@ -1,0 +1,85 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { WorlderApi } from '../shared/api';
+import { IPC } from '../shared/ipc';
+import type { AppResult } from '../shared/types';
+
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const result = (await ipcRenderer.invoke(channel, ...args)) as AppResult<T>;
+  if (!result.ok) {
+    const error = new Error(result.error.message) as Error & {
+      code?: string;
+      detail?: string;
+    };
+    error.code = result.error.code;
+    error.detail = result.error.detail;
+    throw error;
+  }
+  return result.value;
+}
+
+const api: WorlderApi = {
+  bootstrap: () => invoke(IPC.bootstrap),
+  createWorld: () => invoke(IPC.createWorld),
+  openWorld: () => invoke(IPC.openWorld),
+  openWorldPath: (path) => invoke(IPC.openWorldPath, path),
+  closeWorld: () => invoke(IPC.closeWorld),
+  refreshWorld: () => invoke(IPC.refreshWorld),
+  listTree: (sectionId) => invoke(IPC.listTree, sectionId),
+  readFile: (path) => invoke(IPC.readFile, path),
+  writeFile: (path, content) => invoke(IPC.writeFile, path, content),
+  createEntry: (input) => invoke(IPC.createEntry, input),
+  renameEntry: (input) => invoke(IPC.renameEntry, input),
+  deleteEntry: (path) => invoke(IPC.deleteEntry, path),
+  revealEntry: (path) => invoke(IPC.revealEntry, path),
+  openExternal: (path) => invoke(IPC.openExternal, path),
+  revealWorld: () => invoke(IPC.revealWorld),
+  copyText: (text) => invoke(IPC.copyText, text),
+  updateWorldTitle: (title) => invoke(IPC.updateWorldTitle, title),
+  updateSectionTitle: (sectionId, title) =>
+    invoke(IPC.updateSectionTitle, sectionId, title),
+  search: (query) => invoke(IPC.search, query),
+  recentFiles: () => invoke(IPC.recentFiles),
+  setRecentFiles: (files) => invoke(IPC.setRecentFiles, files),
+  updatePreferences: (patch) => invoke(IPC.updatePreferences, patch),
+  gitStatus: () => invoke(IPC.gitStatus),
+  gitLog: (limit) => invoke(IPC.gitLog, limit),
+  gitBranches: () => invoke(IPC.gitBranches),
+  gitStage: (paths) => invoke(IPC.gitStage, paths),
+  gitUnstage: (paths) => invoke(IPC.gitUnstage, paths),
+  gitDiscard: (paths) => invoke(IPC.gitDiscard, paths),
+  gitCommit: (message, amend) => invoke(IPC.gitCommit, message, amend),
+  gitFileDiff: (path, staged) => invoke(IPC.gitFileDiff, path, staged),
+  gitCommitDiff: (hash) => invoke(IPC.gitCommitDiff, hash),
+  gitCreateBranch: (name) => invoke(IPC.gitCreateBranch, name),
+  gitCreateBranchAt: (name, startPoint) =>
+    invoke(IPC.gitCreateBranchAt, name, startPoint),
+  gitCheckoutBranch: (name) => invoke(IPC.gitCheckoutBranch, name),
+  gitCheckoutCommit: (hash) => invoke(IPC.gitCheckoutCommit, hash),
+  gitTagCommit: (hash, name) => invoke(IPC.gitTagCommit, hash, name),
+  gitCherryPick: (hash) => invoke(IPC.gitCherryPick, hash),
+  gitRevert: (hash) => invoke(IPC.gitRevert, hash),
+  gitInit: () => invoke(IPC.gitInit),
+  gitIdentity: () => invoke(IPC.gitIdentity),
+  gitSetIdentity: (name, email) => invoke(IPC.gitSetIdentity, name, email),
+  onWorldChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) =>
+      listener(event);
+    ipcRenderer.on(IPC.eventWorldChanged, handler);
+    return () => ipcRenderer.removeListener(IPC.eventWorldChanged, handler);
+  },
+  onGitChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.eventGitChanged, handler);
+    return () => ipcRenderer.removeListener(IPC.eventGitChanged, handler);
+  },
+  onBeforeClose: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.eventBeforeClose, handler);
+    return () => ipcRenderer.removeListener(IPC.eventBeforeClose, handler);
+  },
+  closeReady: () => {
+    ipcRenderer.send(IPC.closeReady);
+  }
+};
+
+contextBridge.exposeInMainWorld('worlder', api);

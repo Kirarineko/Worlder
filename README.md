@@ -1,23 +1,57 @@
 # Worlder
 
-基于 Git 的世界观管理器：用文档、地图和 AI 辅助，把设定变成可版本化、可追溯、可协作的世界。
+基于 Git 的世界观管理器: 用文档, 地图和 AI 辅助, 把设定变成可版本化, 可追溯, 可协作的世界。
 
-> **状态：初始化阶段。** 当前仓库只包含工程骨架、许可证和架构决策记录，尚未包含功能代码。总体设计方案与 UI 设计确认后开始实现。
+> **状态: 基础框架。** 当前版本实现了世界管理, 基础板块, Markdown 编辑, YAML 属性, 全文搜索和本地 Git. 角色, 城市, 历史, 生物, 地图和 AI 助手尚未实现.
+
+## 当前能力
+
+- **世界**: 新建或打开一个本地目录, 自动生成 `worlder.json` 和基础板块.
+- **基础板块**: 文件树, 新建文件或文件夹, 重命名, 删除到回收站, 在系统中显示.
+- **编辑**: Markdown 原文和预览, YAML 属性面板, 自动保存, 多标签页.
+- **搜索**: 跨板块全文搜索, 点击结果跳到对应行.
+- **Git**: 状态, 暂存, 提交, Amend, 文件 diff, 提交 diff, 分支创建与切换, 树状提交图.
+- **设置**: 世界标题, 板块显示名, Git 身份, 编辑器字号与行距, 版本信息.
+
+## 尚未实现
+
+- 角色, 城市, 历史, 生物和地图板块.
+- 地图渲染, 时间线和日历.
+- MCP, 内置 AI 助手和 AI 检查点.
+- Git 远程操作, 冲突解决 UI, LFS 管理.
+- 文件树拖拽和多选.
+- 安装包, 自动更新和发布流程.
 
 ## 技术栈
 
-- **Electron + Node.js**：桌面客户端与本地能力（文件系统、Git、模型调用）
-- **TypeScript**：主进程、预加载脚本与渲染进程统一类型
-- **React**：界面层
-- **Git**：世界观数据的版本层，AI 与人工修改都可审查、可回滚
-- **许可证**：[Apache-2.0](LICENSE)
+- **Electron 45.3.2** + **electron-vite 6** + **Vite 8**
+- **React 19** + **TypeScript 5.9**
+- **CodeMirror 6** + **react-markdown**
+- **yaml** 解析 frontmatter
+- **系统 Git** (需要 Git 2.23 或更高版本, 使用 `git switch`)
 
-## 目标能力（待设计确认）
+## 开发
 
-- **文档管理**：设定条目、分类、双向链接、全文检索、历史与差异对比
-- **地图管理**：世界地图、区域标注、地点与文档互链、图层
-- **AI 辅助创作**：续写与润色、从笔记生成条目、一致性检查、地图区域描述
-- **Git 集成**：自动提交、分支/检查点、冲突处理、导出与备份
+要求 Node.js >= 22.12, pnpm 11, 系统 Git.
+
+```bash
+pnpm install
+pnpm dev
+```
+
+其他命令:
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm start
+```
+
+- `pnpm dev` 启动 Electron 和渲染进程开发服务器.
+- `pnpm build` 输出到 `out/`.
+- `pnpm test` 运行 Vitest.
+- `pnpm typecheck` 分别检查主进程和渲染进程.
 
 ## 仓库结构
 
@@ -26,27 +60,44 @@
 ├── docs/
 │   ├── adr/                 # 架构决策记录
 │   └── design/              # UI / 交互设计资料
-├── resources/               # 图标、模板等打包资源
-├── scripts/                 # 构建、发布、数据迁移脚本
+├── resources/               # 图标, 模板等打包资源
+├── scripts/                 # 构建, 发布, 数据迁移脚本
 ├── src/
-│   ├── main/                # Electron 主进程
-│   ├── preload/             # contextBridge 预加载脚本
-│   ├── renderer/            # React 渲染进程
-│   └── shared/              # 跨进程共享类型与契约
+│   ├── main/                # Electron 主进程: 世界, 文件, Git, IPC
+│   ├── preload/             # contextBridge 白名单 API
+│   ├── renderer/            # React 界面
+│   └── shared/              # 跨进程类型, 路径, YAML, Git 解析
+├── tests/                   # Vitest 单元和集成测试
 ├── LICENSE
 └── package.json
 ```
 
+## 数据
+
+Worlder 不维护私有云数据. 世界数据保留在用户选择的目录中, 由 Git 记录历史. 应用设置集中在 Electron userData 目录的 `settings.json`, 包括最近世界, 编辑器字号和行距, 资源管理器宽度, 以及每个世界的最近文件列表.
+
+默认世界结构:
+
+```text
+world/
+  worlder.json
+  基础/
+  .worlder/cache/
+  .gitignore
+```
+
+`.worlder/` 是本地缓存, 不提交 Git.
+
 ## 文档
 
 - [技术栈基线](docs/adr/0001-tech-stack.md)
-- [AI 集成方式评估（内置 harness vs MCP）](docs/adr/0002-ai-integration.md)
-- [UI 设计资料](docs/design/README.md)（待补充）
-
-## 开发
-
-构建工具链、依赖与脚本将在总体设计方案确认后补齐。当前环境建议使用 Node.js >= 20.19 与 pnpm。
+- [AI 集成方式](docs/adr/0002-ai-integration.md)
+- [地图渲染器](docs/adr/0003-map-renderer.md)
+- [UI 设计资料](docs/design/README.md)
+- [文档管理总览](docs/design/document-management.md)
+- [板块预设](docs/design/section-presets.md)
+- [Git 面板](docs/design/git.md)
 
 ## 许可证
 
-本项目以 [Apache License 2.0](LICENSE) 开源。
+本项目以 [Apache License 2.0](LICENSE) 开源.

@@ -1,0 +1,410 @@
+import { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  FolderOpen,
+  GitBranch,
+  Info,
+  Loader2,
+  LogOut,
+  RotateCcw,
+  Save,
+  Type
+} from 'lucide-react';
+import type { AppVersions, GitIdentity, GitStatusData, WorldInfo } from '@shared/types';
+
+interface Props {
+  world: WorldInfo;
+  versions: AppVersions | null;
+  platform: string;
+  gitVersion: string | null;
+  gitStatus: GitStatusData | null;
+  identity: GitIdentity | null;
+  onUpdateWorldTitle: (title: string) => Promise<boolean>;
+  onUpdateSectionTitle: (sectionId: string, title: string) => Promise<boolean>;
+  onRevealWorld: () => void;
+  onOpenWorld: () => void;
+  onCloseWorld: () => void;
+  onOpenGit: () => void;
+  onInitGit: () => Promise<boolean>;
+  onSetIdentity: (name: string, email: string) => Promise<boolean>;
+  editorFontSize: number;
+  editorLineHeight: number;
+  onEditorFontSizeChange: (value: number) => void;
+  onEditorLineHeightChange: (value: number) => void;
+  onResetEditorPreferences: () => void;
+}
+
+export function SettingsView({
+  world,
+  versions,
+  platform,
+  gitVersion,
+  gitStatus,
+  identity,
+  onUpdateWorldTitle,
+  onUpdateSectionTitle,
+  onRevealWorld,
+  onOpenWorld,
+  onCloseWorld,
+  onOpenGit,
+  onInitGit,
+  onSetIdentity,
+  editorFontSize,
+  editorLineHeight,
+  onEditorFontSizeChange,
+  onEditorLineHeightChange,
+  onResetEditorPreferences
+}: Props) {
+  const [title, setTitle] = useState(world.title);
+  const [sectionTitles, setSectionTitles] = useState<Record<string, string>>({});
+  const [name, setName] = useState(identity?.name ?? '');
+  const [email, setEmail] = useState(identity?.email ?? '');
+  const [savingWorld, setSavingWorld] = useState(false);
+  const [savingSection, setSavingSection] = useState<string | null>(null);
+  const [savingIdentity, setSavingIdentity] = useState(false);
+  const [initializing, setInitializing] = useState(false);
+
+  useEffect(() => {
+    setTitle(world.title);
+  }, [world.title]);
+
+  useEffect(() => {
+    setSectionTitles(
+      Object.fromEntries(world.sections.map((section) => [section.id, section.title]))
+    );
+  }, [world.sections]);
+
+  useEffect(() => {
+    setName(identity?.name ?? '');
+    setEmail(identity?.email ?? '');
+  }, [identity]);
+
+  const isRepo = Boolean(gitStatus?.isRepo);
+
+  return (
+    <div className="settings-view">
+      <div className="settings-inner">
+        <header className="settings-header">
+          <div className="home-eyebrow">设置</div>
+          <h1 className="settings-title">世界与工作区</h1>
+          <p className="settings-subtitle">这些设置只作用于当前世界和本地应用。</p>
+        </header>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>
+              <BookOpen size={16} />
+              世界
+            </h2>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">标题</span>
+              <span className="field-hint">显示在标题栏和最近打开列表</span>
+            </div>
+            <div className="field-control">
+              <input
+                className="input"
+                value={title}
+                maxLength={120}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button primary"
+                disabled={savingWorld || title.trim() === world.title || !title.trim()}
+                onClick={() => {
+                  setSavingWorld(true);
+                  void onUpdateWorldTitle(title).finally(() => setSavingWorld(false));
+                }}
+              >
+                {savingWorld ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
+                保存
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">位置</span>
+              <span className="field-hint">所有文档都在这个目录内</span>
+            </div>
+            <div className="field-control">
+              <code className="path-box" title={world.root}>
+                {world.root}
+              </code>
+              <button type="button" className="button" onClick={onRevealWorld}>
+                <FolderOpen size={13} />
+                打开
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">切换</span>
+              <span className="field-hint">打开另一个世界会先保存当前文档</span>
+            </div>
+            <div className="field-control">
+              <button type="button" className="button" onClick={onOpenWorld}>
+                <FolderOpen size={13} />
+                打开另一个世界
+              </button>
+              <button type="button" className="button" onClick={onCloseWorld}>
+                <LogOut size={13} />
+                关闭当前世界
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">版本</span>
+              <span className="field-hint">worlder.json schema 1</span>
+            </div>
+            <div className="field-control">
+              <span className="muted">每个板块一个目录, 显示名与预设分开。</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>板块</h2>
+            <span className="muted">修改名称不会移动文件</span>
+          </div>
+          <div className="section-settings-list">
+            {world.sections.map((section) => (
+              <div key={section.id} className="section-settings-row">
+                <div className="section-settings-main">
+                  <span className="section-settings-title">{section.title}</span>
+                  <span className="section-settings-path">
+                    {section.path}
+                    {!section.implemented && <span className="tag">待实现</span>}
+                    {!section.exists && <span className="tag danger">目录缺失</span>}
+                  </span>
+                </div>
+                <input
+                  className="input compact-input"
+                  value={sectionTitles[section.id] ?? section.title}
+                  maxLength={120}
+                  onChange={(event) =>
+                    setSectionTitles((prev) => ({ ...prev, [section.id]: event.target.value }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="button"
+                  disabled={
+                    savingSection === section.id ||
+                    (sectionTitles[section.id] ?? section.title).trim() === section.title ||
+                    !(sectionTitles[section.id] ?? section.title).trim()
+                  }
+                  onClick={() => {
+                    setSavingSection(section.id);
+                    void onUpdateSectionTitle(
+                      section.id,
+                      sectionTitles[section.id] ?? section.title
+                    ).finally(() => setSavingSection(null));
+                  }}
+                >
+                  {savingSection === section.id ? (
+                    <Loader2 size={13} className="spin" />
+                  ) : (
+                    <Check size={13} />
+                  )}
+                  保存
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>
+              <Type size={16} />
+              编辑器
+            </h2>
+            <button type="button" className="text-button" onClick={onResetEditorPreferences}>
+              <RotateCcw size={12} />
+              恢复默认
+            </button>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">字体大小</span>
+              <span className="field-hint">只影响 Markdown 原文编辑器</span>
+            </div>
+            <div className="field-control">
+              <input
+                className="range-input"
+                type="range"
+                min={11}
+                max={24}
+                step={1}
+                value={editorFontSize}
+                onChange={(event) => onEditorFontSizeChange(Number(event.target.value))}
+              />
+              <span className="value-pill">{editorFontSize} px</span>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">行间距</span>
+              <span className="field-hint">调整编辑器的行高</span>
+            </div>
+            <div className="field-control">
+              <input
+                className="range-input"
+                type="range"
+                min={1.2}
+                max={2.4}
+                step={0.05}
+                value={editorLineHeight}
+                onChange={(event) =>
+                  onEditorLineHeightChange(Number(event.target.value))
+                }
+              />
+              <span className="value-pill">{editorLineHeight.toFixed(2)}</span>
+            </div>
+          </div>
+          <div
+            className="editor-prefs-preview"
+            style={{
+              fontSize: `${editorFontSize}px`,
+              lineHeight: editorLineHeight
+            }}
+          >
+            <div>一枕黄粱千载意</div>
+            <div>裁作新魂待故人</div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>
+              <GitBranch size={16} />
+              Git
+            </h2>
+            <button type="button" className="text-button" onClick={onOpenGit}>
+              打开 Git
+            </button>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">状态</span>
+              <span className="field-hint">{gitVersion ?? '没有检测到 Git'}</span>
+            </div>
+            <div className="field-control">
+              {isRepo ? (
+                <span className="success-text">
+                  <Check size={13} />
+                  已初始化, 当前分支 {gitStatus?.branch ?? '未命名'}
+                </span>
+              ) : gitVersion ? (
+                <>
+                  <span className="muted">这个目录还不是 Git 仓库。</span>
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={initializing}
+                    onClick={() => {
+                      setInitializing(true);
+                      void onInitGit().finally(() => setInitializing(false));
+                    }}
+                  >
+                    {initializing ? <Loader2 size={13} className="spin" /> : <GitBranch size={13} />}
+                    初始化
+                  </button>
+                </>
+              ) : (
+                <span className="muted">没有检测到 Git. 安装 Git 后重启应用.</span>
+              )}
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">提交身份</span>
+              <span className="field-hint">
+                {identity?.nameSource === 'global' || identity?.emailSource === 'global'
+                  ? '当前来自全局 Git 配置'
+                  : '保存在这个仓库的本地配置'}
+              </span>
+            </div>
+            <div className="field-control identity-control">
+              <input
+                className="input"
+                placeholder="用户名"
+                value={name}
+                disabled={!isRepo}
+                onChange={(event) => setName(event.target.value)}
+              />
+              <input
+                className="input"
+                placeholder="邮箱"
+                value={email}
+                disabled={!isRepo}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button"
+                disabled={!isRepo || savingIdentity || !name.trim() || !email.trim()}
+                onClick={() => {
+                  setSavingIdentity(true);
+                  void onSetIdentity(name, email).finally(() => setSavingIdentity(false));
+                }}
+              >
+                {savingIdentity ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
+                保存
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>
+              <Info size={16} />
+              关于
+            </h2>
+          </div>
+          <div className="about-grid">
+            <span>Worlder</span>
+            <span>{versions?.app ?? '0.1.0'}</span>
+            <span>Electron</span>
+            <span>{versions?.electron ?? '未知'}</span>
+            <span>Chromium</span>
+            <span>{versions?.chrome ?? '未知'}</span>
+            <span>Node.js</span>
+            <span>{versions?.node ?? '未知'}</span>
+            <span>平台</span>
+            <span>{platform}</span>
+          </div>
+          <p className="settings-note">
+            当前版本实现基础板块、YAML 属性、全文搜索和本地 Git。角色、城市、历史、生物和地图板块会在后续版本加入。
+          </p>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>快捷键</h2>
+          </div>
+          <div className="shortcut-grid">
+            <span>收起或展开侧栏</span>
+            <span className="kbd">Ctrl+B</span>
+            <span>全局搜索</span>
+            <span className="kbd">Ctrl+Shift+F</span>
+            <span>Git</span>
+            <span className="kbd">Ctrl+Shift+G</span>
+            <span>保存当前文档</span>
+            <span className="kbd">Ctrl+S</span>
+            <span>关闭当前标签页</span>
+            <span className="kbd">Ctrl+W</span>
+            <span>打开设置</span>
+            <span className="kbd">Ctrl+,</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

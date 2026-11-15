@@ -1,0 +1,69 @@
+:root {
+  color-scheme: dark;
+
+  --surface-deepest: #1c1c1e;
+  --surface-mid: #2c2c2e;
+  --surface-light: #3a3a3c;
+  --surface-vibrancy: rgba(28, 28, 30, 0.8);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-hover-strong: rgba(255, 255, 255, 0.09);
+  --surface-active: rgba(10, 132, 255, 0.18);
+  --surface-active-strong: rgba(10, 132, 255, 0.26);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(255, 255, 255, 0.64);
+  --text-muted: rgba(255, 255, 255, 0.46);
+  --text-faint: rgba(255, 255, 255, 0.3);
+
+  --accent: #0a84ff;
+  --accent-strong: #3a9bff;
+  --green: #30d158;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --purple: #bf5af2;
+  --teal: #64d2ff;
+  --yellow: #ffd60a;
+  --pink: #ff6b9d;
+
+  --font-serif: Georgia, 'Times New Roman', 'Noto Serif SC', 'Source Han Serif SC',
+    'Songti SC', SimSun, serif;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono',
+    ui-monospace, monospace;
+
+  --radius-card: 10px;
+  --radius-button: 6px;
+  --radius-panel: 14px;
+  --radius-pill: 999px;
+
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 20px 48px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  --titlebar-height: 44px;
+  --statusbar-height: 24px;
+  --rail-narrow: 56px;
+  --rail-wide: 252px;
+  --explorer-width: 284px;
+}
+
+@supports (corner-shape: squircle) {
+  *,
+  *::before,
+  *::after {
+    corner-shape: squircle;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

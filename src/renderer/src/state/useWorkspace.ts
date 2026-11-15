@@ -1,0 +1,1603 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AppVersions,
+  Bootstrap,
+  FileContentKind,
+  FileNode,
+  GitBranch,
+  GitCommit,
+  GitIdentity,
+  GitStatusData,
+  RecentWorld,
+  SearchResponse,
+  SectionInfo,
+  WorldInfo
+} from '@shared/types';
+import {
+  basenameWorldPath,
+  dirnameWorldPath,
+  validateEntryName
+} from '@shared/paths';
+import { flushAllSaves } from './saveRegistry';
+import type {
+  DialogRequest,
+  FileTab,
+  OpenTab,
+  Panel,
+  ToastItem
+} from './types';
+import { isFileTab } from './types';
+
+const MAX_RECENT_FILES = 10;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function findSection(info: WorldInfo, path: string): SectionInfo | null {
+  return (
+    info.sections.find(
+      (section) => path === section.path || path.startsWith(`${section.path}/`)
+    ) ?? null
+  );
+}
+
+function matchesPath(path: string, changed: string[]): boolean {
+  return changed.some(
+    (item) => path === item || path.startsWith(`${item}/`) || item.startsWith(`${path}/`)
+  );
+}
+
+export function useWorkspace() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [world, setWorld] = useState<WorldInfo | null>(null);
+  const [recent, setRecent] = useState<RecentWorld[]>([]);
+  const [gitVersion, setGitVersion] = useState<string | null>(null);
+  const [versions, setVersions] = useState<AppVersions | null>(null);
+  const [platform, setPlatform] = useState<string>('win32');
+  const [welcomeError, setWelcomeError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [panel, setPanel] = useState<Panel>('home');
+  const [lastPanel, setLastPanel] = useState<Panel>('section');
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+
+  const [tree, setTree] = useState<FileNode[]>([]);
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+
+  const [gitStatus, setGitStatus] = useState<GitStatusData | null>(null);
+  const [gitLog, setGitLog] = useState<GitCommit[]>([]);
+  const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
+  const [gitIdentity, setGitIdentity] = useState<GitIdentity | null>(null);
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [dialog, setDialog] = useState<DialogRequest | null>(null);
+
+  const toastSeq = useRef(0);
+  const treeRequest = useRef(0);
+  const gitRequest = useRef(0);
+  const searchRequest = useRef(0);
+  const worldRef = useRef<WorldInfo | null>(null);
+  const tabsRef = useRef<OpenTab[]>([]);
+  const activeTabRef = useRef<string | null>(null);
+  const activeSectionRef = useRef<string | null>(null);
+  const panelRef = useRef<Panel>('home');
+  const lastPanelRef = useRef<Panel>('section');
+  const refreshGitRef = useRef<() => Promise<void>>(async () => undefined);
+
+  useEffect(() => {
+    worldRef.current = world;
+  }, [world]);
+
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTabId;
+  }, [activeTabId]);
+
+  useEffect(() => {
+    activeSectionRef.current = activeSectionId;
+  }, [activeSectionId]);
+
+  useEffect(() => {
+    panelRef.current = panel;
+  }, [panel]);
+
+  useEffect(() => {
+    lastPanelRef.current = lastPanel;
+  }, [lastPanel]);
+
+  const pushToast = useCallback((message: string, kind: ToastItem['kind'] = 'info') => {
+    const id = (toastSeq.current += 1);
+    setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
+  }, []);
+
+  const removeToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
+
+  const recordRecentFile = useCallback((path: string) => {
+    const info = worldRef.current;
+    if (!info) {
+      return;
+    }
+    setRecentFiles((prev) => {
+      const next = [path, ...prev.filter((item) => item !== path)].slice(
+        0,
+        MAX_RECENT_FILES
+      );
+      void window.worlder.setRecentFiles(next).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  const applyWorld = useCallback((info: WorldInfo, recordAsRecent: boolean) => {
+    worldRef.current = info;
+    setWorld(info);
+    setWelcomeError(null);
+    setBusy(false);
+    setActiveSectionId(
+      info.sections.find((section) => section.implemented)?.id ??
+        info.sections[0]?.id ??
+        null
+    );
+    setPanel('home');
+    setLastPanel('section');
+    setTabs([]);
+    tabsRef.current = [];
+    setActiveTabId(null);
+    activeTabRef.current = null;
+    setExpanded(new Set());
+    setSelectedPath(null);
+    setTree([]);
+    setTreeError(null);
+    setSearchQuery('');
+    setSearchResponse(null);
+    setSearchError(null);
+    setGitStatus(null);
+    setGitLog([]);
+    setGitBranches([]);
+    setGitIdentity(null);
+    setGitError(null);
+    setRecentFiles([]);
+    setDialog(null);
+    if (recordAsRecent) {
+      setRecent((prev) => [
+        { path: info.root, title: info.title, openedAt: Date.now() },
+        ...prev.filter((item) => item.path !== info.root)
+      ].slice(0, 8));
+    }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const data = await window.worlder.bootstrap();
+        if (!alive) {
+          return;
+        }
+        setBoot(data);
+        setRecent(data.recentWorlds);
+        setGitVersion(data.gitVersion);
+        setVersions(data.versions);
+        setPlatform(data.platform);
+        if (data.world) {
+          applyWorld(data.world, false);
+        } else {
+          setWelcomeError(data.lastWorldError);
+        }
+      } catch (error) {
+        if (alive) {
+          setBootError(messageOf(error));
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [applyWorld]);
+
+  const refreshWorldInfo = useCallback(async () => {
+    try {
+      const info = await window.worlder.refreshWorld();
+      worldRef.current = info;
+      setWorld(info);
+      setActiveSectionId((current) =>
+        info.sections.some((section) => section.id === current)
+          ? current
+          : info.sections.find((section) => section.implemented)?.id ??
+            info.sections[0]?.id ??
+            null
+      );
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+    }
+  }, [pushToast]);
+
+  const loadTree = useCallback(async (sectionId: string) => {
+    if (!worldRef.current) {
+      return;
+    }
+    const token = (treeRequest.current += 1);
+    setTreeLoading(true);
+    setTreeError(null);
+    try {
+      const nodes = await window.worlder.listTree(sectionId);
+      if (token === treeRequest.current && activeSectionRef.current === sectionId) {
+        setTree(nodes);
+      }
+    } catch (error) {
+      if (token === treeRequest.current && activeSectionRef.current === sectionId) {
+        setTree([]);
+        setTreeError(messageOf(error));
+      }
+    } finally {
+      if (token === treeRequest.current) {
+        setTreeLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (world && panel === 'section' && activeSectionId) {
+      void loadTree(activeSectionId);
+    }
+  }, [world?.root, panel, activeSectionId, loadTree]);
+
+  const refreshGit = useCallback(async () => {
+    if (!worldRef.current) {
+      return;
+    }
+    const token = (gitRequest.current += 1);
+    setGitLoading(true);
+    setGitError(null);
+    try {
+      const status = await window.worlder.gitStatus();
+      const [log, branches, identity] = await Promise.all([
+        window.worlder.gitLog(300),
+        window.worlder.gitBranches(),
+        window.worlder.gitIdentity()
+      ]);
+      if (token !== gitRequest.current) {
+        return;
+      }
+      setGitStatus(status);
+      setGitLog(log);
+      setGitBranches(branches);
+      setGitIdentity(identity);
+    } catch (error) {
+      if (token === gitRequest.current) {
+        setGitError(messageOf(error));
+      }
+    } finally {
+      if (token === gitRequest.current) {
+        setGitLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshGitRef.current = refreshGit;
+  }, [refreshGit]);
+
+  useEffect(() => {
+    if (!world?.root) {
+      return;
+    }
+    void refreshGit();
+  }, [world?.root, refreshGit]);
+
+  useEffect(() => {
+    if (!world?.root) {
+      return;
+    }
+    const offWorld = window.worlder.onWorldChanged((event) => {
+      if (event.paths.includes('worlder.json')) {
+        void refreshWorldInfo();
+      }
+      const sectionId = activeSectionRef.current;
+      if (sectionId) {
+        void loadTree(sectionId);
+      }
+      if (event.paths.length > 0) {
+        void refreshWorldInfo();
+      }
+      for (const tab of tabsRef.current) {
+        if (tab.kind !== 'file' || tab.dirty || tab.loading) {
+          continue;
+        }
+        if (!matchesPath(tab.path, event.paths)) {
+          continue;
+        }
+        void window.worlder
+          .readFile(tab.path)
+          .then((result) => {
+            setTabs((prev) =>
+              prev.map((item) =>
+                item.kind === 'file' && item.id === tab.id
+                  ? {
+                      ...item,
+                      content: result.content ?? item.content,
+                      fileKind: result.kind,
+                      size: result.size,
+                      mtime: result.mtime,
+                      mime: result.mime
+                    }
+                  : item
+              )
+            );
+          })
+          .catch(() => undefined);
+      }
+    });
+    const offGit = window.worlder.onGitChanged(() => {
+      void refreshGitRef.current();
+    });
+    return () => {
+      offWorld();
+      offGit();
+    };
+  }, [world?.root, loadTree, refreshWorldInfo]);
+
+  useEffect(() => {
+    if (!world?.root) {
+      setRecentFiles([]);
+      return;
+    }
+    let alive = true;
+    void window.worlder
+      .recentFiles()
+      .then((files) => {
+        if (alive) {
+          setRecentFiles(files.slice(0, MAX_RECENT_FILES));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [world?.root]);
+
+  useEffect(() => {
+    if (!world?.root) {
+      return;
+    }
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchResponse(null);
+      setSearchLoading(false);
+      setSearchError(null);
+      return;
+    }
+    const token = (searchRequest.current += 1);
+    setSearchLoading(true);
+    setSearchError(null);
+    const timer = setTimeout(() => {
+      void window.worlder
+        .search(query)
+        .then((response) => {
+          if (token === searchRequest.current) {
+            setSearchResponse(response);
+          }
+        })
+        .catch((error) => {
+          if (token === searchRequest.current) {
+            setSearchResponse(null);
+            setSearchError(messageOf(error));
+          }
+        })
+        .finally(() => {
+          if (token === searchRequest.current) {
+            setSearchLoading(false);
+          }
+        });
+    }, 240);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [searchQuery, world?.root]);
+
+  const revealPath = useCallback((path: string) => {
+    const parts = path.split('/');
+    const directories: string[] = [];
+    for (let index = 1; index < parts.length; index += 1) {
+      directories.push(parts.slice(0, index).join('/'));
+    }
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      for (const directory of directories) {
+        next.add(directory);
+      }
+      return next;
+    });
+  }, []);
+
+  const openFile = useCallback(
+    async (path: string, line?: number) => {
+      const info = worldRef.current;
+      if (!info) {
+        return;
+      }
+      const existing = tabs.find((tab) => isFileTab(tab) && tab.path === path);
+      if (existing && existing.kind === 'file') {
+        setActiveTabId(existing.id);
+        setSelectedPath(path);
+        revealPath(path);
+        if (line) {
+          setTabs((prev) =>
+            prev.map((tab) =>
+              tab.kind === 'file' && tab.path === path ? { ...tab, line } : tab
+            )
+          );
+        }
+        if (panelRef.current === 'home') {
+          const section = findSection(info, path);
+          if (section) {
+            setPanel('section');
+            setActiveSectionId(section.id);
+          }
+        }
+        recordRecentFile(path);
+        return;
+      }
+
+      const section = findSection(info, path);
+      if (section) {
+        setActiveSectionId(section.id);
+        if (panelRef.current === 'home' || panelRef.current === 'settings') {
+          setPanel('section');
+          setLastPanel('section');
+        }
+      }
+
+      const id = `file:${path}`;
+      const tab: FileTab = {
+        kind: 'file',
+        id,
+        path,
+        title: basenameWorldPath(path),
+        fileKind: 'text',
+        content: '',
+        dirty: false,
+        loading: true,
+        size: 0,
+        mtime: 0,
+        line,
+        mode: 'source',
+        showProperties: true,
+        showYamlSource: false
+      };
+      setTabs((prev) => (prev.some((item) => item.id === id) ? prev : [...prev, tab]));
+      setActiveTabId(id);
+      setSelectedPath(path);
+      revealPath(path);
+      recordRecentFile(path);
+
+      try {
+        const result = await window.worlder.readFile(path);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.kind === 'file' && item.id === id
+              ? {
+                  ...item,
+                  loading: false,
+                  fileKind: result.kind,
+                  content: result.content ?? '',
+                  size: result.size,
+                  mtime: result.mtime,
+                  mime: result.mime,
+                  dirty: false
+                }
+              : item
+          )
+        );
+      } catch (error) {
+        setTabs((prev) => prev.filter((item) => item.id !== id));
+        if (activeTabRef.current === id) {
+          setActiveTabId(null);
+        }
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [pushToast, recordRecentFile, revealPath, tabs]
+  );
+
+  const updateFileContent = useCallback((path: string, content: string) => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.kind === 'file' && tab.path === path
+          ? { ...tab, content, dirty: true }
+          : tab
+      )
+    );
+  }, []);
+
+  const setFileMode = useCallback((path: string, mode: FileTab['mode']) => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.kind === 'file' && tab.path === path ? { ...tab, mode } : tab
+      )
+    );
+  }, []);
+
+  const setFileProperties = useCallback((path: string, show: boolean) => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.kind === 'file' && tab.path === path
+          ? { ...tab, showProperties: show, line: undefined }
+          : tab
+      )
+    );
+  }, []);
+
+  const setFileYamlSource = useCallback((path: string, show: boolean) => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.kind === 'file' && tab.path === path
+          ? { ...tab, showYamlSource: show }
+          : tab
+      )
+    );
+  }, []);
+
+  const saveFile = useCallback(
+    async (path: string, content: string): Promise<boolean> => {
+      try {
+        const result = await window.worlder.writeFile(path, content);
+        setTabs((prev) =>
+          prev.map((tab) =>
+            tab.kind === 'file' && tab.path === path
+              ? {
+                  ...tab,
+                  mtime: result.mtime,
+                  dirty: tab.content !== content
+                }
+              : tab
+          )
+        );
+        return true;
+      } catch (error) {
+        pushToast(`保存失败: ${messageOf(error)}`, 'error');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const flushWorkspace = useCallback(async (): Promise<boolean> => {
+    if (!(await flushAllSaves())) {
+      pushToast('保存失败, 操作已取消', 'error');
+      return false;
+    }
+    for (const tab of tabsRef.current) {
+      if (
+        tab.kind === 'file' &&
+        tab.fileKind === 'text' &&
+        tab.dirty &&
+        !tab.loading
+      ) {
+        const ok = await saveFile(tab.path, tab.content);
+        if (!ok) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }, [pushToast, saveFile]);
+
+  const activateTab = useCallback(
+    (id: string) => {
+      const tab = tabs.find((item) => item.id === id);
+      if (!tab) {
+        return;
+      }
+      setActiveTabId(id);
+      if (tab.kind === 'file') {
+        setSelectedPath(tab.path);
+        revealPath(tab.path);
+        const info = worldRef.current;
+        const section = info ? findSection(info, tab.path) : null;
+        if (section) {
+          setActiveSectionId(section.id);
+        }
+        if (panelRef.current === 'home' || panelRef.current === 'settings') {
+          setPanel('section');
+          setLastPanel('section');
+        }
+      }
+      if (tab.kind === 'settings') {
+        setPanel('settings');
+        setLastPanel('settings');
+      } else if (panelRef.current === 'home') {
+        setPanel(lastPanelRef.current);
+      }
+    },
+    [revealPath, tabs]
+  );
+
+  const closeTab = useCallback(
+    (id: string) => {
+      const index = tabs.findIndex((tab) => tab.id === id);
+      if (index === -1) {
+        return;
+      }
+      const closing = tabs[index];
+      const next = tabs.filter((tab) => tab.id !== id);
+      setTabs(next);
+      if (activeTabId === id) {
+        const fallback = next[Math.min(index, next.length - 1)];
+        setActiveTabId(fallback?.id ?? null);
+      }
+      if (closing?.kind === 'settings') {
+        setPanel((current) =>
+          current === 'settings'
+            ? lastPanel === 'settings'
+              ? 'section'
+              : lastPanel
+            : current
+        );
+      }
+    },
+    [activeTabId, lastPanel, tabs]
+  );
+
+  const closeOtherTabs = useCallback(
+    (id: string) => {
+      const next = tabs.filter((tab) => tab.id === id);
+      setTabs(next);
+      setActiveTabId(next[0]?.id ?? null);
+      if (next[0]?.kind !== 'settings' && panelRef.current === 'settings') {
+        setPanel(lastPanelRef.current === 'settings' ? 'section' : lastPanelRef.current);
+      }
+    },
+    [tabs]
+  );
+
+  const closeAllTabs = useCallback(() => {
+    setTabs([]);
+    setActiveTabId(null);
+    if (panelRef.current === 'settings') {
+      setPanel(lastPanelRef.current === 'settings' ? 'section' : lastPanelRef.current);
+    }
+  }, []);
+
+  const goHome = useCallback(() => {
+    if (panelRef.current !== 'home') {
+      setLastPanel(panelRef.current);
+    }
+    setPanel('home');
+  }, []);
+
+  const toggleHome = useCallback(() => {
+    if (panelRef.current === 'home') {
+      const target = lastPanelRef.current;
+      setPanel(target === 'home' || target === 'settings' ? 'section' : target);
+    } else {
+      setLastPanel(panelRef.current);
+      setPanel('home');
+    }
+  }, []);
+
+  const selectSection = useCallback(
+    (sectionId: string) => {
+      if (panelRef.current === 'section' && activeSectionRef.current === sectionId) {
+        goHome();
+        return;
+      }
+      setPanel('section');
+      setLastPanel('section');
+      setActiveSectionId(sectionId);
+      setSelectedPath(null);
+      const tab = tabs.find((item) => item.id === activeTabRef.current);
+      if (tab?.kind === 'settings') {
+        const fileTab = tabs.find((item) => item.kind === 'file');
+        setActiveTabId(fileTab?.id ?? null);
+      }
+    },
+    [goHome, tabs]
+  );
+
+  const openSearch = useCallback(() => {
+    setLastPanel('search');
+    setPanel('search');
+  }, []);
+
+  const openGit = useCallback(() => {
+    setLastPanel('git');
+    setPanel('git');
+    void refreshGit();
+  }, [refreshGit]);
+
+  const openSettings = useCallback(() => {
+    setLastPanel('settings');
+    setPanel('settings');
+    setTabs((prev) => {
+      if (prev.some((tab) => tab.kind === 'settings')) {
+        return prev;
+      }
+      return [...prev, { kind: 'settings', id: 'settings', title: '设置' }];
+    });
+    setActiveTabId('settings');
+  }, []);
+
+  const openHistory = useCallback(() => {
+    setTabs((prev) => {
+      if (prev.some((tab) => tab.kind === 'history')) {
+        return prev;
+      }
+      return [...prev, { kind: 'history', id: 'history', title: 'Git 历史' }];
+    });
+    setActiveTabId('history');
+  }, []);
+
+  const openFileDiff = useCallback(
+    async (path: string, staged: boolean) => {
+      const id = `diff:file:${staged ? 'staged' : 'worktree'}:${path}`;
+      const existing = tabs.find((tab) => tab.id === id);
+      if (existing) {
+        setActiveTabId(id);
+        return;
+      }
+      const tab: OpenTab = {
+        kind: 'diff',
+        id,
+        title: basenameWorldPath(path),
+        subtitle: staged ? '已暂存' : '工作区',
+        copyValue: path,
+        diff: '',
+        truncated: false,
+        loading: true
+      };
+      setTabs((prev) => [...prev, tab]);
+      setActiveTabId(id);
+      try {
+        const result = await window.worlder.gitFileDiff(path, staged);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.id === id && item.kind === 'diff'
+              ? { ...item, diff: result.text, truncated: result.truncated, loading: false }
+              : item
+          )
+        );
+      } catch (error) {
+        setTabs((prev) => prev.filter((item) => item.id !== id));
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [pushToast, tabs]
+  );
+
+  const openCommitDiff = useCallback(
+    async (hash: string, subject: string) => {
+      const id = `diff:commit:${hash}`;
+      const existing = tabs.find((tab) => tab.id === id);
+      if (existing) {
+        setActiveTabId(id);
+        return;
+      }
+      const tab: OpenTab = {
+        kind: 'diff',
+        id,
+        title: subject || hash.slice(0, 7),
+        subtitle: hash.slice(0, 7),
+        copyValue: hash,
+        diff: '',
+        truncated: false,
+        loading: true
+      };
+      setTabs((prev) => [...prev, tab]);
+      setActiveTabId(id);
+      try {
+        const result = await window.worlder.gitCommitDiff(hash);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.id === id && item.kind === 'diff'
+              ? { ...item, diff: result.text, truncated: result.truncated, loading: false }
+              : item
+          )
+        );
+      } catch (error) {
+        setTabs((prev) => prev.filter((item) => item.id !== id));
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [pushToast, tabs]
+  );
+
+  const updateWorldTitle = useCallback(
+    async (title: string) => {
+      try {
+        const info = await window.worlder.updateWorldTitle(title);
+        worldRef.current = info;
+        setWorld(info);
+        setRecent((prev) =>
+          prev.map((item) =>
+            item.path === info.root ? { ...item, title: info.title } : item
+          )
+        );
+        pushToast('世界标题已更新', 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const updateSectionTitle = useCallback(
+    async (sectionId: string, title: string) => {
+      try {
+        const info = await window.worlder.updateSectionTitle(sectionId, title);
+        worldRef.current = info;
+        setWorld(info);
+        pushToast('板块名称已更新', 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const createWorld = useCallback(async () => {
+    if (busy) {
+      return;
+    }
+    if (!(await flushWorkspace())) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const info = await window.worlder.createWorld();
+      if (info) {
+        applyWorld(info, true);
+        pushToast('世界已创建', 'success');
+        if (info.sections[0]) {
+          setActiveSectionId(info.sections[0].id);
+        }
+      }
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }, [applyWorld, busy, flushWorkspace, pushToast]);
+
+  const openWorld = useCallback(async () => {
+    if (busy) {
+      return;
+    }
+    if (!(await flushWorkspace())) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const info = await window.worlder.openWorld();
+      if (info) {
+        applyWorld(info, true);
+        pushToast(`已打开 ${info.title}`, 'success');
+      }
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }, [applyWorld, busy, flushWorkspace, pushToast]);
+
+  const openRecentWorld = useCallback(
+    async (path: string) => {
+      if (busy) {
+        return;
+      }
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const info = await window.worlder.openWorldPath(path);
+        applyWorld(info, true);
+        pushToast(`已打开 ${info.title}`, 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyWorld, busy, flushWorkspace, pushToast]
+  );
+
+  const closeWorld = useCallback(async () => {
+    if (!(await flushWorkspace())) {
+      return;
+    }
+    try {
+      await window.worlder.closeWorld();
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+      return;
+    }
+    setWorld(null);
+    worldRef.current = null;
+    setTabs([]);
+    setActiveTabId(null);
+    setActiveSectionId(null);
+    setPanel('home');
+    setRecentFiles([]);
+    setGitStatus(null);
+    setGitLog([]);
+    setGitBranches([]);
+    setGitIdentity(null);
+  }, [flushWorkspace, pushToast]);
+
+  const updateEntryTitleInTabs = useCallback(
+    (oldPath: string, newPath: string, newName: string) => {
+      const activeBefore = activeTabId;
+      let activeAfter = activeBefore;
+      const nextTabs = tabs.map((tab) => {
+        if (tab.kind !== 'file') {
+          return tab;
+        }
+        const exact = tab.path === oldPath;
+        const nested = tab.path.startsWith(`${oldPath}/`);
+        if (!exact && !nested) {
+          return tab;
+        }
+        const suffix = tab.path.slice(oldPath.length);
+        const nextPath = `${newPath}${suffix}`;
+        const nextId = `file:${nextPath}`;
+        if (activeBefore === tab.id) {
+          activeAfter = nextId;
+        }
+        return {
+          ...tab,
+          id: nextId,
+          path: nextPath,
+          title: exact ? newName : tab.title
+        };
+      });
+      setTabs(nextTabs);
+      setActiveTabId(activeAfter);
+      setRecentFiles((prev) => {
+        const next = prev.map((path) =>
+          path === oldPath || path.startsWith(`${oldPath}/`)
+            ? `${newPath}${path.slice(oldPath.length)}`
+            : path
+        );
+        void window.worlder.setRecentFiles(next).catch(() => undefined);
+        return next;
+      });
+    },
+    [activeTabId, tabs]
+  );
+
+  const reloadOpenFiles = useCallback(async (paths: string[]) => {
+    for (const tab of tabsRef.current) {
+      if (tab.kind !== 'file' || !matchesPath(tab.path, paths)) {
+        continue;
+      }
+      try {
+        const result = await window.worlder.readFile(tab.path);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.kind === 'file' && item.id === tab.id
+              ? {
+                  ...item,
+                  content: result.content ?? item.content,
+                  fileKind: result.kind,
+                  size: result.size,
+                  mtime: result.mtime,
+                  mime: result.mime,
+                  dirty: false
+                }
+              : item
+          )
+        );
+      } catch {
+        // File may have been removed by the operation.
+      }
+    }
+  }, []);
+
+  const createEntry = useCallback(
+    async (parentPath: string, name: string, kind: 'file' | 'directory') => {
+      try {
+        const created = await window.worlder.createEntry({ parentPath, name, kind });
+        setExpanded((prev) => new Set(prev).add(parentPath));
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await refreshWorldInfo();
+        if (kind === 'file') {
+          await openFile(created.path);
+        } else {
+          setSelectedPath(created.path);
+        }
+        pushToast(kind === 'file' ? '已新建文档' : '已新建文件夹', 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [loadTree, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const renameEntry = useCallback(
+    async (path: string, name: string) => {
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      try {
+        const result = await window.worlder.renameEntry({ path, name });
+        updateEntryTitleInTabs(path, result.path, name);
+        setSelectedPath(result.path);
+        setExpanded((prev) => {
+          const next = new Set<string>();
+          for (const item of prev) {
+            if (item === path || item.startsWith(`${path}/`)) {
+              next.add(`${result.path}${item.slice(path.length)}`);
+            } else {
+              next.add(item);
+            }
+          }
+          return next;
+        });
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await refreshWorldInfo();
+        pushToast('已重命名', 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [flushWorkspace, loadTree, pushToast, refreshWorldInfo, updateEntryTitleInTabs]
+  );
+
+  const deleteEntry = useCallback(
+    async (path: string) => {
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      try {
+        await window.worlder.deleteEntry(path);
+        const nextTabs = tabs.filter(
+          (tab) =>
+            !(
+              tab.kind === 'file' &&
+              (tab.path === path || tab.path.startsWith(`${path}/`))
+            )
+        );
+        if (nextTabs.length !== tabs.length) {
+          setTabs(nextTabs);
+          if (activeTabId && !nextTabs.some((tab) => tab.id === activeTabId)) {
+            setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
+          }
+        }
+        setRecentFiles((prev) => {
+          const next = prev.filter(
+            (item) => item !== path && !item.startsWith(`${path}/`)
+          );
+          void window.worlder.setRecentFiles(next).catch(() => undefined);
+          return next;
+        });
+        setExpanded((prev) => {
+          const next = new Set<string>();
+          for (const item of prev) {
+            if (item !== path && !item.startsWith(`${path}/`)) {
+              next.add(item);
+            }
+          }
+          return next;
+        });
+        setSelectedPath(null);
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await refreshWorldInfo();
+        pushToast('已移到回收站', 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [activeTabId, flushWorkspace, loadTree, pushToast, refreshWorldInfo, tabs]
+  );
+
+  const askCreateEntry = useCallback(
+    (parentPath: string, kind: 'file' | 'directory') => {
+      setDialog({
+        kind: 'prompt',
+        title: kind === 'file' ? '新建文档' : '新建文件夹',
+        description: `位置: ${parentPath}`,
+        label: '名称',
+        placeholder: kind === 'file' ? '未命名.md' : '新文件夹',
+        confirmLabel: '创建',
+        validate: (value) => validateEntryName(value),
+        submit: async (value) => {
+          await createEntry(parentPath, value, kind);
+        }
+      });
+    },
+    [createEntry]
+  );
+
+  const askRenameEntry = useCallback(
+    (path: string, name: string) => {
+      setDialog({
+        kind: 'prompt',
+        title: '重命名',
+        description: dirnameWorldPath(path) || '/',
+        label: '新名称',
+        initialValue: name,
+        confirmLabel: '重命名',
+        validate: (value) => validateEntryName(value),
+        submit: async (value) => {
+          await renameEntry(path, value);
+        }
+      });
+    },
+    [renameEntry]
+  );
+
+  const askDeleteEntry = useCallback(
+    (path: string, name: string, isDirectory: boolean) => {
+      setDialog({
+        kind: 'confirm',
+        title: isDirectory ? '删除文件夹' : '删除文件',
+        description: `将 ${name} 移到回收站?`,
+        detail: '文件夹内的所有内容也会一起移入回收站。',
+        confirmLabel: '移到回收站',
+        danger: true,
+        submit: async () => {
+          await deleteEntry(path);
+        }
+      });
+    },
+    [deleteEntry]
+  );
+
+  const stagePaths = useCallback(
+    async (paths: string[]) => {
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      try {
+        const status = await window.worlder.gitStage(paths);
+        setGitStatus(status);
+        setGitError(null);
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [flushWorkspace, pushToast]
+  );
+
+  const unstagePaths = useCallback(
+    async (paths: string[]) => {
+      try {
+        const status = await window.worlder.gitUnstage(paths);
+        setGitStatus(status);
+        setGitError(null);
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [pushToast]
+  );
+
+  const discardPaths = useCallback(
+    async (paths: string[]) => {
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      try {
+        const status = await window.worlder.gitDiscard(paths);
+        setGitStatus(status);
+        setGitError(null);
+        await reloadOpenFiles(paths);
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        pushToast('已丢弃更改', 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [flushWorkspace, loadTree, pushToast, reloadOpenFiles]
+  );
+
+  const askDiscardPaths = useCallback(
+    (paths: string[], label: string) => {
+      setDialog({
+        kind: 'confirm',
+        title: '丢弃更改',
+        description: label,
+        detail: '未提交的内容会丢失。这个操作不能撤销。',
+        confirmLabel: '丢弃更改',
+        danger: true,
+        submit: async () => {
+          await discardPaths(paths);
+        }
+      });
+    },
+    [discardPaths]
+  );
+
+  const commitChanges = useCallback(
+    async (message: string, amend: boolean): Promise<boolean> => {
+      if (!(await flushWorkspace())) {
+        return false;
+      }
+      try {
+        const result = await window.worlder.gitCommit(message, amend);
+        await refreshGit();
+        pushToast(`已提交 ${result.hash.slice(0, 7)}`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [flushWorkspace, pushToast, refreshGit]
+  );
+
+  const createBranch = useCallback(
+    async (name: string): Promise<boolean> => {
+      try {
+        const status = await window.worlder.gitCreateBranch(name);
+        setGitStatus(status);
+        await refreshGit();
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        pushToast(`已创建分支 ${name}`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [loadTree, pushToast, refreshGit]
+  );
+
+  const askCreateBranch = useCallback(() => {
+    setDialog({
+      kind: 'prompt',
+      title: '新建分支',
+      description: '基于当前 HEAD 创建并切换',
+      label: '分支名',
+      placeholder: 'feature/新分支',
+      confirmLabel: '创建',
+      validate: (value) => (value.trim() ? null : '分支名不能为空'),
+      submit: async (value) => {
+        await createBranch(value);
+      }
+    });
+  }, [createBranch]);
+
+  const refreshAfterWorktreeChange = useCallback(async () => {
+    const nextTabs = tabsRef.current.filter((tab) => tab.kind !== 'file');
+    setTabs(nextTabs);
+    if (
+      activeTabRef.current &&
+      !nextTabs.some((tab) => tab.id === activeTabRef.current)
+    ) {
+      setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
+    }
+    await refreshGit();
+    const currentSection = activeSectionRef.current;
+    if (currentSection) {
+      await loadTree(currentSection);
+    }
+  }, [loadTree, refreshGit]);
+
+  const askCreateBranchAt = useCallback(
+    (hash: string, subject: string) => {
+      setDialog({
+        kind: 'prompt',
+        title: '从提交创建分支',
+        description: `${subject || hash.slice(0, 7)} · ${hash.slice(0, 7)}`,
+        label: '分支名',
+        placeholder: 'feature/新分支',
+        confirmLabel: '创建并切换',
+        validate: (value) => (value.trim() ? null : '分支名不能为空'),
+        submit: async (value) => {
+          if (!(await flushWorkspace())) {
+            throw new Error('保存失败, 操作已取消');
+          }
+          const status = await window.worlder.gitCreateBranchAt(value, hash);
+          setGitStatus(status);
+          await refreshAfterWorktreeChange();
+          pushToast(`已创建分支 ${value}`, 'success');
+        }
+      });
+    },
+    [flushWorkspace, pushToast, refreshAfterWorktreeChange]
+  );
+
+  const askTagCommit = useCallback(
+    (hash: string, subject: string) => {
+      setDialog({
+        kind: 'prompt',
+        title: '打标签',
+        description: `${subject || hash.slice(0, 7)} · ${hash.slice(0, 7)}`,
+        label: '标签名',
+        placeholder: 'v1.0',
+        confirmLabel: '创建标签',
+        validate: (value) => {
+          const name = value.trim();
+          if (!name) {
+            return '标签名不能为空';
+          }
+          if (name.startsWith('-')) {
+            return '标签名不能以短横线开头';
+          }
+          return null;
+        },
+        submit: async (value) => {
+          const status = await window.worlder.gitTagCommit(hash, value);
+          setGitStatus(status);
+          await refreshGit();
+          pushToast(`已创建标签 ${value.trim()}`, 'success');
+        }
+      });
+    },
+    [pushToast, refreshGit]
+  );
+
+  const askCheckoutCommit = useCallback(
+    (hash: string, subject: string) => {
+      setDialog({
+        kind: 'confirm',
+        title: '检出提交',
+        description: `${subject || hash.slice(0, 7)} · ${hash.slice(0, 7)}`,
+        detail: '会进入分离 HEAD 状态, 适合查看旧版本。需要继续创作时请切回分支。',
+        confirmLabel: '检出',
+        submit: async () => {
+          if (!(await flushWorkspace())) {
+            throw new Error('保存失败, 操作已取消');
+          }
+          const status = await window.worlder.gitCheckoutCommit(hash);
+          setGitStatus(status);
+          await refreshAfterWorktreeChange();
+          pushToast('已检出提交', 'success');
+        }
+      });
+    },
+    [flushWorkspace, pushToast, refreshAfterWorktreeChange]
+  );
+
+  const askCherryPick = useCallback(
+    (hash: string, subject: string) => {
+      setDialog({
+        kind: 'confirm',
+        title: 'Cherry-pick',
+        description: `把 ${subject || hash.slice(0, 7)} 应用到当前分支?`,
+        detail: '可能会产生冲突, 冲突时需要手动解决。',
+        confirmLabel: 'Cherry-pick',
+        submit: async () => {
+          if (!(await flushWorkspace())) {
+            throw new Error('保存失败, 操作已取消');
+          }
+          const status = await window.worlder.gitCherryPick(hash);
+          setGitStatus(status);
+          await refreshAfterWorktreeChange();
+          pushToast('Cherry-pick 完成', 'success');
+        }
+      });
+    },
+    [flushWorkspace, pushToast, refreshAfterWorktreeChange]
+  );
+
+  const askRevertCommit = useCallback(
+    (hash: string, subject: string) => {
+      setDialog({
+        kind: 'confirm',
+        title: 'Revert',
+        description: `创建一个撤销 ${subject || hash.slice(0, 7)} 的新提交?`,
+        detail: '不会改写历史, 会新增一个反向提交。',
+        confirmLabel: 'Revert',
+        submit: async () => {
+          if (!(await flushWorkspace())) {
+            throw new Error('保存失败, 操作已取消');
+          }
+          const status = await window.worlder.gitRevert(hash);
+          setGitStatus(status);
+          await refreshAfterWorktreeChange();
+          pushToast('Revert 完成', 'success');
+        }
+      });
+    },
+    [flushWorkspace, pushToast, refreshAfterWorktreeChange]
+  );
+
+  const checkoutBranch = useCallback(
+    async (name: string): Promise<boolean> => {
+      if (!(await flushWorkspace())) {
+        return false;
+      }
+      try {
+        const status = await window.worlder.gitCheckoutBranch(name);
+        setGitStatus(status);
+        const nextTabs = tabs.filter((tab) => tab.kind !== 'file');
+        setTabs(nextTabs);
+        if (activeTabId && !nextTabs.some((tab) => tab.id === activeTabId)) {
+          setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
+        }
+        await refreshGit();
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        pushToast(`已切换到 ${name}`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [activeTabId, flushWorkspace, loadTree, pushToast, refreshGit, tabs]
+  );
+
+  const initializeGit = useCallback(async (): Promise<boolean> => {
+    try {
+      const status = await window.worlder.gitInit();
+      setGitStatus(status);
+      await refreshGit();
+      pushToast('Git 仓库已初始化', 'success');
+      return true;
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+      return false;
+    }
+  }, [pushToast, refreshGit]);
+
+  const setGitIdentityAction = useCallback(
+    async (name: string, email: string): Promise<boolean> => {
+      try {
+        const identity = await window.worlder.gitSetIdentity(name, email);
+        setGitIdentity(identity);
+        pushToast('Git 身份已保存', 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const openDiffForChange = useCallback(
+    (path: string, staged: boolean) => {
+      void openFileDiff(path, staged);
+    },
+    [openFileDiff]
+  );
+
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeSection =
+    world?.sections.find((section) => section.id === activeSectionId) ?? null;
+
+  return {
+    boot,
+    bootError,
+    world,
+    recent,
+    gitVersion,
+    versions,
+    platform,
+    welcomeError,
+    busy,
+    panel,
+    activeSectionId,
+    activeSection,
+    tabs,
+    activeTab,
+    activeTabId,
+    tree,
+    treeLoading,
+    treeError,
+    expanded,
+    selectedPath,
+    gitStatus,
+    gitLog,
+    gitBranches,
+    gitIdentity,
+    gitLoading,
+    gitError,
+    searchQuery,
+    searchResponse,
+    searchLoading,
+    searchError,
+    recentFiles,
+    toasts,
+    dialog,
+    setDialog,
+    closeDialog: () => setDialog(null),
+    pushToast,
+    removeToast,
+    setPanel,
+    setActiveSectionId,
+    setSelectedPath,
+    setExpanded,
+    setSearchQuery,
+    setTabs,
+    setActiveTabId,
+    goHome,
+    toggleHome,
+    selectSection,
+    openSearch,
+    openGit,
+    openSettings,
+    openHistory,
+    openFile,
+    activateTab,
+    loadTree,
+    closeTab,
+    closeOtherTabs,
+    closeAllTabs,
+    updateFileContent,
+    saveFile,
+    setFileMode,
+    setFileProperties,
+    setFileYamlSource,
+    createWorld,
+    openWorld,
+    openRecentWorld,
+    closeWorld,
+    updateWorldTitle,
+    updateSectionTitle,
+    createEntry,
+    renameEntry,
+    deleteEntry,
+    askCreateEntry,
+    askRenameEntry,
+    askDeleteEntry,
+    stagePaths,
+    unstagePaths,
+    discardPaths,
+    askDiscardPaths,
+    commitChanges,
+    createBranch,
+    askCreateBranch,
+    askCreateBranchAt,
+    askTagCommit,
+    askCheckoutCommit,
+    askCherryPick,
+    askRevertCommit,
+    checkoutBranch,
+    initializeGit,
+    setGitIdentity: setGitIdentityAction,
+    refreshGit,
+    refreshWorldInfo,
+    openFileDiff,
+    openCommitDiff,
+    openDiffForChange
+  };
+}
+
+export type WorkspaceController = ReturnType<typeof useWorkspace>;
+
+export type { FileContentKind };
