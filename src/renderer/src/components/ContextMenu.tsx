@@ -115,7 +115,7 @@ export function ContextMenu({ menu, onClose }: Props) {
                   action.onSelect();
                 }}
               >
-                <Icon size={22} strokeWidth={1.7} />
+                <Icon size={20} strokeWidth={1.7} />
                 <span>{action.label}</span>
               </button>
             );
@@ -139,7 +139,7 @@ export function ContextMenu({ menu, onClose }: Props) {
                   action.onSelect();
                 }}
               >
-                <Icon size={15} strokeWidth={1.8} />
+                <Icon size={14} strokeWidth={1.8} />
                 <span>{action.label}</span>
                 {action.hint && <span className="context-hint">{action.hint}</span>}
               </button>
