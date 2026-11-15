@@ -312,7 +312,7 @@ export function useWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (world && panel === 'section' && activeSectionId) {
+    if (world && activeSectionId && panel !== 'search' && panel !== 'git') {
       void loadTree(activeSectionId);
       const section = world.sections.find((item) => item.id === activeSectionId);
       if (section && isCardPreset(section.preset)) {

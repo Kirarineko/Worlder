@@ -204,6 +204,8 @@ a {
 }
 
 .rail {
+  position: relative;
+  z-index: 3;
   flex: 0 0 var(--rail-narrow);
   width: var(--rail-narrow);
   border-right: 1px solid var(--border-subtle);
@@ -211,14 +213,19 @@ a {
   backdrop-filter: blur(40px);
   display: flex;
   flex-direction: column;
-  padding: 10px 8px 12px;
+  padding: 4px 4px 4px;
   overflow: hidden;
-  transition: width 200ms ease-out, flex-basis 200ms ease-out;
+  transition:
+    width 200ms ease-out,
+    flex-basis 200ms ease-out,
+    margin-right 200ms ease-out;
 }
 
 .rail.wide {
-  flex-basis: var(--rail-wide);
-  width: var(--rail-wide);
+  flex-basis: calc(var(--rail-narrow) + var(--explorer-width, 284px));
+  width: calc(var(--rail-narrow) + var(--explorer-width, 284px));
+  margin-right: calc(-1 * var(--explorer-width, 284px));
+  background: var(--surface-mid);
 }
 
 .rail-heading {
@@ -242,7 +249,8 @@ a {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-faint);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+  margin-left: 10px;
 }
 
 .rail-world-title {
@@ -252,16 +260,18 @@ a {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  margin-left: 10px;
 }
 
 .rail-label {
   height: 15px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-faint);
   padding: 0;
+  margin-left: 10px;
 }
 
 .rail-sections {
@@ -315,8 +325,8 @@ a {
 }
 
 .rail-row-icon {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   flex: 0 0 40px;
@@ -327,7 +337,6 @@ a {
   flex-direction: column;
   min-width: 0;
   flex: 1;
-  margin-left: 8px;
 }
 
 .rail-row-title {
@@ -461,6 +470,7 @@ a {
 
 .explorer-shell {
   position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   min-width: 220px;
   max-width: 460px;

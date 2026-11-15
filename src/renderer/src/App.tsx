@@ -149,7 +149,11 @@ export default function App() {
       return;
     }
     const move = (event: PointerEvent) => {
-      const next = Math.max(220, Math.min(460, event.clientX - 56));
+      const railWidth =
+        Number.parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue('--rail-narrow')
+        ) || 56;
+      const next = Math.max(220, Math.min(460, event.clientX - railWidth));
       setExplorerWidth(next);
     };
     const up = () => {
@@ -783,7 +787,7 @@ export default function App() {
         />
       );
     }
-    if (ws.panel === 'section' && section && isCardPreset(section.preset)) {
+    if (section && isCardPreset(section.preset)) {
       return (
         <SectionEntriesExplorer
           key={section.id}
@@ -825,7 +829,7 @@ export default function App() {
         />
       );
     }
-    if (ws.panel === 'section') {
+    if (section) {
       return (
         <FileExplorer
           section={section}
@@ -877,7 +881,7 @@ export default function App() {
   const changeCount = ws.gitStatus
     ? new Set(ws.gitStatus.changes.map((change) => change.path)).size
     : 0;
-  const showExplorer = Boolean(world) && (ws.panel === 'section' || ws.panel === 'search' || ws.panel === 'git');
+  const showExplorer = Boolean(world);
 
   return (
     <div className={`app platform-${ws.platform}${resizing ? ' resizing' : ''}`}>
@@ -898,7 +902,10 @@ export default function App() {
 
       {world ? (
         <>
-          <div className="app-body">
+          <div
+            className="app-body"
+            style={{ '--explorer-width': `${explorerWidth}px` } as React.CSSProperties}
+          >
             <ActivityRail
               world={world}
               wide={ws.panel === 'home'}
@@ -912,7 +919,12 @@ export default function App() {
               onOpenSettings={ws.openSettings}
             />
             {showExplorer && (
-              <div className="explorer-shell" style={{ width: explorerWidth }}>
+              <div
+                className="explorer-shell"
+                style={{ width: explorerWidth }}
+                inert={ws.panel === 'home'}
+                aria-hidden={ws.panel === 'home'}
+              >
                 {explorer}
                 <div
                   className="explorer-resizer"
