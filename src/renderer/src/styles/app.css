@@ -229,7 +229,7 @@ a {
 }
 
 .rail-heading {
-  height: 42px;
+  height: 57px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -238,39 +238,22 @@ a {
   overflow: hidden;
 }
 
+.rail-heading > div {
+  padding-top: 10px;
+}
+
 .rail-heading .icon-button {
   width: 40px;
   height: 40px;
 }
 
-.rail-eyebrow {
-  font-size: 10px;
-  line-height: 1.2;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: 4px;
-  margin-left: 10px;
-}
-
 .rail-world-title {
   font-family: var(--font-serif);
-  font-size: 18px;
+  font-size: 22px;
   line-height: 1.2;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  margin-left: 10px;
-}
-
-.rail-label {
-  height: 15px;
-  font-size: 12px;
-  line-height: 15px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  padding: 0;
   margin-left: 10px;
 }
 
@@ -363,6 +346,12 @@ a {
   min-height: 40px;
 }
 
+.rail-row.compact .rail-row-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
 .rail-badge,
 .rail-dot {
   background: var(--accent);
@@ -443,16 +432,12 @@ a {
 }
 
 .rail.wide .rail-heading > div,
-.rail.wide .rail-label,
-.rail.wide .rail-row-main,
-.rail.wide .rail-badge {
+.rail.wide .rail-row-main {
   animation: rail-text-in 160ms ease-out;
 }
 
 .rail.text-leaving .rail-heading > div,
-.rail.text-leaving .rail-label,
-.rail.text-leaving .rail-row-main,
-.rail.text-leaving .rail-badge {
+.rail.text-leaving .rail-row-main {
   opacity: 0;
   transition: opacity 100ms ease-out;
 }

@@ -121,7 +121,6 @@ export function ActivityRail({
         <>
           <div className="rail-heading">
             <div>
-              <div className="rail-eyebrow">世界</div>
               <div className="rail-world-title" title={world.title}>
                 {world.title}
               </div>
@@ -135,7 +134,6 @@ export function ActivityRail({
               <PanelLeftClose size={16} />
             </button>
           </div>
-          <div className="rail-label">板块</div>
           <div className="rail-sections">
             {world.sections.map((section) => {
               const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
@@ -165,7 +163,6 @@ export function ActivityRail({
             })}
           </div>
           <div className="rail-spacer" />
-          <div className="rail-label">工具</div>
           <div className="rail-sections">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -182,10 +179,10 @@ export function ActivityRail({
                   </span>
                   <span className="rail-row-main">
                     <span className="rail-row-title">{item.label}</span>
+                    {item.id === 'git' && changeCount > 0 && (
+                      <span className="rail-badge">{changeCount}</span>
+                    )}
                   </span>
-                  {item.id === 'git' && changeCount > 0 && (
-                    <span className="rail-badge">{changeCount}</span>
-                  )}
                 </button>
               );
             })}
