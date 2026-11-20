@@ -276,6 +276,40 @@ function TimelineEntry({
     (single?.childCount ?? 0) > 0 ||
     single?.large === true;
   const showCard = pinned || hovered;
+  const cardRef = useRef<HTMLElement>(null);
+  const wasOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!card) {
+      return;
+    }
+    const maxHeight = Math.min(window.innerHeight * 0.7, 520);
+    if (!showCard) {
+      card.style.height = '0px';
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      const previousTransition = card.style.transition;
+      card.style.transition = 'none';
+      card.style.height = 'auto';
+      const target = Math.min(card.getBoundingClientRect().height, maxHeight);
+      card.style.height = '0px';
+      void card.offsetHeight;
+      card.style.transition = previousTransition;
+      wasOpenRef.current = true;
+      const frame = window.requestAnimationFrame(() => {
+        card.style.height = `${target}px`;
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    const previousTransition = card.style.transition;
+    card.style.transition = 'none';
+    card.style.height = 'auto';
+    const target = Math.min(card.getBoundingClientRect().height, maxHeight);
+    card.style.transition = previousTransition;
+    card.style.height = `${target}px`;
+  }, [showCard, children, single, item.events]);
   const active =
     item.events.some((event) => event.path === activePath) ||
     children.some((child) => child.path === activePath);
@@ -307,39 +341,40 @@ function TimelineEntry({
       onMouseEnter={() => onHover(item.key)}
       onMouseLeave={() => onHover(null)}
     >
-      {!showCard ? (
-        <button
-          type="button"
-          className="history-pill"
-          onClick={togglePin}
-          onDoubleClick={openSingle}
-          onContextMenu={
-            single
-              ? (mouseEvent) => onMenu(mouseEvent, single)
-              : undefined
-          }
-          title={item.cluster ? clusterRangeLabel(item) : single?.path ?? ''}
-        >
-          <span className="history-pill-title">{pillTitle}</span>
-          {folded ? (
-            <Layers size={11} className="history-pill-icon" />
-          ) : (
-            <span className="history-pill-dot" />
-          )}
-        </button>
-      ) : (
-        <article
-          className={`history-card${pinned ? ' pinned' : ''}${
-            item.cluster ? ' cluster' : ''
-          }${active ? ' active' : ''}`}
-          onClick={togglePin}
-          onDoubleClick={openSingle}
-          onContextMenu={
-            single
-              ? (mouseEvent) => onMenu(mouseEvent, single)
-              : undefined
-          }
-        >
+      <button
+        type="button"
+        className="history-pill"
+        onClick={togglePin}
+        onDoubleClick={openSingle}
+        onContextMenu={
+          single
+            ? (mouseEvent) => onMenu(mouseEvent, single)
+            : undefined
+        }
+        title={item.cluster ? clusterRangeLabel(item) : single?.path ?? ''}
+      >
+        <span className="history-pill-title">{pillTitle}</span>
+        {folded ? (
+          <Layers size={11} className="history-pill-icon" />
+        ) : (
+          <span className="history-pill-dot" />
+        )}
+      </button>
+      <article
+        ref={cardRef}
+        className={`history-card${showCard ? ' open' : ''}${pinned ? ' pinned' : ''}${
+          item.cluster ? ' cluster' : ''
+        }${active ? ' active' : ''}`}
+        aria-hidden={!showCard}
+        inert={!showCard}
+        onClick={togglePin}
+        onDoubleClick={openSingle}
+        onContextMenu={
+          single
+            ? (mouseEvent) => onMenu(mouseEvent, single)
+            : undefined
+        }
+      >
           {single ? (
             <>
               <div className="history-card-head">
@@ -449,7 +484,6 @@ function TimelineEntry({
             </>
           )}
         </article>
-      )}
     </div>
   );
 }
