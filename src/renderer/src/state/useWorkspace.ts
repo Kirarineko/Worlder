@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppVersions,
   Bootstrap,
+  CreateHistoryEventInput,
+  CreateHistoryEventResult,
   FileContentKind,
   FileNode,
   GitBranch,
   GitCommit,
   GitIdentity,
   GitStatusData,
+  HistorySnapshot,
   RecentWorld,
   SearchResponse,
   SectionEntry,
@@ -53,6 +56,22 @@ function matchesPath(path: string, changed: string[]): boolean {
 function fileTitle(info: WorldInfo | null, path: string): string {
   if (info) {
     const section = findSection(info, path);
+    if (section && section.preset === 'history') {
+      const remainder = path.startsWith(`${section.path}/`)
+        ? path.slice(section.path.length + 1)
+        : path;
+      const parts = remainder.split('/');
+      const fileName = parts.at(-1) ?? basenameWorldPath(path);
+      if (/^(总览|概述|index)\.md$/i.test(fileName)) {
+        const folder = parts.at(-2) ?? '';
+        return folder.replace(/^\d{1,7}(?:_\d+)?_/, '') || folder;
+      }
+      return (
+        fileName
+          .replace(/\.md$/i, '')
+          .replace(/^\d{1,7}(?:_\d+)?_/, '') || fileName
+      );
+    }
     if (section && isCardPreset(section.preset)) {
       const baseFile = section.baseFile ?? '基础档案.md';
       const remainder = path.startsWith(`${section.path}/`)
@@ -90,6 +109,9 @@ export function useWorkspace() {
   const [sectionEntries, setSectionEntries] = useState<SectionEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesError, setEntriesError] = useState<string | null>(null);
+  const [historySnapshot, setHistorySnapshot] = useState<HistorySnapshot | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
@@ -112,6 +134,7 @@ export function useWorkspace() {
   const toastSeq = useRef(0);
   const treeRequest = useRef(0);
   const entriesRequest = useRef(0);
+  const historyRequest = useRef(0);
   const gitRequest = useRef(0);
   const searchRequest = useRef(0);
   const worldRef = useRef<WorldInfo | null>(null);
@@ -173,6 +196,7 @@ export function useWorkspace() {
   const applyWorld = useCallback((info: WorldInfo, recordAsRecent: boolean) => {
     treeRequest.current += 1;
     entriesRequest.current += 1;
+    historyRequest.current += 1;
     worldRef.current = info;
     setWorld(info);
     setWelcomeError(null);
@@ -195,6 +219,9 @@ export function useWorkspace() {
     setSectionEntries([]);
     setEntriesLoading(false);
     setEntriesError(null);
+    setHistorySnapshot(null);
+    setHistoryLoading(false);
+    setHistoryError(null);
     setSearchQuery('');
     setSearchResponse(null);
     setSearchError(null);
@@ -311,18 +338,54 @@ export function useWorkspace() {
     }
   }, []);
 
-  useEffect(() => {
-    if (world && activeSectionId && panel !== 'search' && panel !== 'git') {
-      void loadTree(activeSectionId);
-      const section = world.sections.find((item) => item.id === activeSectionId);
-      if (section && isCardPreset(section.preset)) {
-        void loadEntries(activeSectionId);
-      } else {
-        setSectionEntries([]);
-        setEntriesError(null);
+  const loadHistory = useCallback(async (sectionId: string) => {
+    const info = worldRef.current;
+    const section = info?.sections.find((item) => item.id === sectionId);
+    if (!section || section.preset !== 'history') {
+      setHistorySnapshot(null);
+      setHistoryError(null);
+      return;
+    }
+    const token = (historyRequest.current += 1);
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const snapshot = await window.worlder.listHistoryEvents(sectionId);
+      if (token === historyRequest.current && activeSectionRef.current === sectionId) {
+        setHistorySnapshot(snapshot);
+      }
+    } catch (error) {
+      if (token === historyRequest.current && activeSectionRef.current === sectionId) {
+        setHistorySnapshot(null);
+        setHistoryError(messageOf(error));
+      }
+    } finally {
+      if (token === historyRequest.current) {
+        setHistoryLoading(false);
       }
     }
-  }, [world?.root, panel, activeSectionId, loadTree, loadEntries]);
+  }, []);
+
+  useEffect(() => {
+    if (world && activeSectionId && panel !== 'search' && panel !== 'git') {
+      const section = world.sections.find((item) => item.id === activeSectionId);
+      if (section?.preset === 'history') {
+        void loadHistory(activeSectionId);
+        setSectionEntries([]);
+        setEntriesError(null);
+      } else {
+        void loadTree(activeSectionId);
+        if (section && isCardPreset(section.preset)) {
+          void loadEntries(activeSectionId);
+        } else {
+          setSectionEntries([]);
+          setEntriesError(null);
+        }
+        setHistorySnapshot(null);
+        setHistoryError(null);
+      }
+    }
+  }, [world?.root, panel, activeSectionId, loadTree, loadEntries, loadHistory]);
 
   const refreshCurrentEntries = useCallback(async () => {
     const sectionId = activeSectionRef.current;
@@ -332,8 +395,10 @@ export function useWorkspace() {
     const section = worldRef.current?.sections.find((item) => item.id === sectionId);
     if (section && isCardPreset(section.preset)) {
       await loadEntries(sectionId);
+    } else if (section?.preset === 'history') {
+      await loadHistory(sectionId);
     }
-  }, [loadEntries]);
+  }, [loadEntries, loadHistory]);
 
   const refreshGit = useCallback(async () => {
     if (!worldRef.current) {
@@ -388,10 +453,14 @@ export function useWorkspace() {
       }
       const sectionId = activeSectionRef.current;
       if (sectionId) {
-        void loadTree(sectionId);
         const section = worldRef.current?.sections.find((item) => item.id === sectionId);
-        if (section && isCardPreset(section.preset)) {
-          void loadEntries(sectionId);
+        if (section?.preset === 'history') {
+          void loadHistory(sectionId);
+        } else {
+          void loadTree(sectionId);
+          if (section && isCardPreset(section.preset)) {
+            void loadEntries(sectionId);
+          }
         }
       }
       if (event.paths.length > 0) {
@@ -432,7 +501,7 @@ export function useWorkspace() {
       offWorld();
       offGit();
     };
-  }, [world?.root, loadTree, loadEntries, refreshWorldInfo]);
+  }, [world?.root, loadTree, loadEntries, loadHistory, refreshWorldInfo]);
 
   useEffect(() => {
     if (!world?.root) {
@@ -659,6 +728,39 @@ export function useWorkspace() {
     [pushToast]
   );
 
+  const saveCalendarFile = useCallback(
+    async (path: string, content: string): Promise<void> => {
+      const openTab = tabsRef.current.find(
+        (tab) => tab.kind === 'file' && tab.path === path
+      );
+      if (openTab?.kind === 'file' && openTab.dirty) {
+        throw new Error('date.json 还有未保存的修改, 请先保存或关闭该标签页');
+      }
+      const result = await window.worlder.writeFile(path, content);
+      const size = new TextEncoder().encode(content).length;
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.kind === 'file' && tab.path === path
+            ? {
+                ...tab,
+                content,
+                size,
+                mtime: result.mtime,
+                dirty: false,
+                loading: false,
+                fileKind: 'text'
+              }
+            : tab
+        )
+      );
+      const sectionId = activeSectionRef.current;
+      if (sectionId) {
+        await loadHistory(sectionId);
+      }
+    },
+    [loadHistory]
+  );
+
   const flushWorkspace = useCallback(async (): Promise<boolean> => {
     if (!(await flushAllSaves())) {
       pushToast('保存失败, 操作已取消', 'error');
@@ -703,6 +805,10 @@ export function useWorkspace() {
       if (tab.kind === 'settings') {
         setPanel('settings');
         setLastPanel('settings');
+      } else if (tab.kind === 'calendar') {
+        setActiveSectionId(tab.sectionId);
+        setPanel('section');
+        setLastPanel('section');
       } else if (panelRef.current === 'home') {
         setPanel(lastPanelRef.current);
       }
@@ -1282,6 +1388,46 @@ export function useWorkspace() {
     [createSectionEntry]
   );
 
+  const createHistoryEvent = useCallback(
+    async (input: CreateHistoryEventInput): Promise<CreateHistoryEventResult> => {
+      try {
+        const created = await window.worlder.createHistoryEvent(input);
+        await loadHistory(input.sectionId);
+        await refreshWorldInfo();
+        await openFile(created.path);
+        pushToast(`已新建事件 ${input.title}`, 'success');
+        return created;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        throw error;
+      }
+    },
+    [loadHistory, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const openCalendar = useCallback((section: SectionInfo) => {
+    const id = `calendar:${section.id}`;
+    setPanel('section');
+    setLastPanel('section');
+    setActiveSectionId(section.id);
+    setTabs((prev) => {
+      if (prev.some((tab) => tab.id === id)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          kind: 'calendar' as const,
+          id,
+          title: '日历',
+          sectionId: section.id,
+          calendarPath: `${section.path}/${section.calendar ?? 'date.json'}`
+        }
+      ];
+    });
+    setActiveTabId(id);
+  }, []);
+
   const askRenameEntry = useCallback(
     (path: string, name: string) => {
       setDialog({
@@ -1673,6 +1819,9 @@ export function useWorkspace() {
     sectionEntries,
     entriesLoading,
     entriesError,
+    historySnapshot,
+    historyLoading,
+    historyError,
     expanded,
     selectedPath,
     gitStatus,
@@ -1710,11 +1859,13 @@ export function useWorkspace() {
     activateTab,
     loadTree,
     loadEntries,
+    loadHistory,
     closeTab,
     closeOtherTabs,
     closeAllTabs,
     updateFileContent,
     saveFile,
+    saveCalendarFile,
     setFileMode,
     setFileProperties,
     setFileYamlSource,
@@ -1726,6 +1877,8 @@ export function useWorkspace() {
     updateSectionTitle,
     createEntry,
     createSectionEntry,
+    createHistoryEvent,
+    openCalendar,
     renameEntry,
     deleteEntry,
     askCreateEntry,

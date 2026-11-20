@@ -37,13 +37,21 @@ export interface HistoryTab {
   title: string;
 }
 
+export interface CalendarTab {
+  kind: 'calendar';
+  id: string;
+  title: string;
+  sectionId: string;
+  calendarPath: string;
+}
+
 export interface SettingsTab {
   kind: 'settings';
   id: string;
   title: string;
 }
 
-export type OpenTab = FileTab | DiffTab | HistoryTab | SettingsTab;
+export type OpenTab = FileTab | DiffTab | HistoryTab | CalendarTab | SettingsTab;
 
 export interface ToastItem {
   id: number;

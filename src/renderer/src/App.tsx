@@ -22,7 +22,7 @@ import {
   X,
   XCircle
 } from 'lucide-react';
-import type { FileNode, GitChange, GitCommit, SectionEntry } from '@shared/types';
+import type { FileNode, GitChange, GitCommit, HistoryEvent, SectionEntry } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
 import { ActivityRail } from './components/ActivityRail';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
@@ -32,6 +32,8 @@ import { DocumentEditor } from './components/DocumentEditor';
 import { FileExplorer } from './components/FileExplorer';
 import { GitHistoryView } from './components/GitHistoryView';
 import { GitPanel } from './components/GitPanel';
+import { HistoryCalendarView } from './components/HistoryCalendarView';
+import { HistoryExplorer } from './components/HistoryExplorer';
 import { HomeView } from './components/HomeView';
 import { SearchPanel } from './components/SearchPanel';
 import { SectionEntriesExplorer } from './components/SectionEntriesExplorer';
@@ -369,6 +371,63 @@ export default function App() {
     [copyText, revealEntry, ws]
   );
 
+  const openHistoryEventMenu = useCallback(
+    (event: React.MouseEvent, historyEvent: HistoryEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const isOverview = historyEvent.path.endsWith('/总览.md');
+      const targetPath = isOverview
+        ? historyEvent.path.slice(0, -'/总览.md'.length)
+        : historyEvent.path;
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '打开',
+            icon: FileText,
+            onSelect: () => void ws.openFile(historyEvent.path)
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () =>
+              ws.askRenameEntry(
+                targetPath,
+                isOverview
+                  ? historyEvent.title
+                  : historyEvent.path.split('/').pop() ?? historyEvent.title
+              )
+          },
+          {
+            label: '删除',
+            icon: Trash2,
+            danger: true,
+            onSelect: () =>
+              ws.askDeleteEntry(
+                targetPath,
+                historyEvent.title,
+                isOverview
+              )
+          }
+        ],
+        secondary: [
+          {
+            label: '复制路径',
+            icon: Copy,
+            onSelect: () => void copyText(historyEvent.path)
+          },
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(historyEvent.path)
+          }
+        ]
+      });
+    },
+    [copyText, revealEntry, ws]
+  );
+
   const openBlankMenu = useCallback(
     (event: React.MouseEvent, parentPath: string) => {
       event.preventDefault();
@@ -535,12 +594,31 @@ export default function App() {
           onSelect: () => void copyText(tab.path)
         });
       }
+      if (tab.kind === 'calendar') {
+        primary.push({
+          label: '打开 date.json',
+          icon: FileText,
+          onSelect: () => void ws.openFile(tab.calendarPath)
+        });
+        primary.push({
+          label: '复制路径',
+          icon: Copy,
+          onSelect: () => void copyText(tab.calendarPath)
+        });
+      }
       const secondary: ContextMenuModel['primary'] = [];
       if (tab.kind === 'file') {
         secondary.push({
           label: '在系统中显示',
           icon: FolderOpen,
           onSelect: () => revealEntry(tab.path)
+        });
+      }
+      if (tab.kind === 'calendar') {
+        secondary.push({
+          label: '在系统中显示',
+          icon: FolderOpen,
+          onSelect: () => revealEntry(tab.calendarPath)
         });
       }
       setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
@@ -622,6 +700,8 @@ export default function App() {
             }
             if (isCardPreset(section.preset)) {
               ws.askCreateSectionEntry(section);
+            } else if (section.preset === 'history') {
+              ws.openCalendar(section);
             } else {
               ws.askCreateEntry(section.path, 'file');
             }
@@ -657,6 +737,16 @@ export default function App() {
             description={`从左侧选择${cardNoun}, 或新建一个${cardNoun}后打开基础档案。`}
             actionLabel={`新建${cardNoun}`}
             onAction={() => ws.askCreateSectionEntry(section)}
+          />
+        );
+      }
+      if (section?.preset === 'history') {
+        return (
+          <EmptyWorkspace
+            title={`${section.title}板块`}
+            description="从左侧时间线选择事件, 或新建事件后打开文档。"
+            actionLabel="打开日历"
+            onAction={() => ws.openCalendar(section)}
           />
         );
       }
@@ -700,6 +790,16 @@ export default function App() {
           onOpenCommit={(hash, subject) => ws.openCommitDiff(hash, subject)}
           onCommitMenu={openCommitMenu}
           onRefresh={() => void ws.refreshGit()}
+        />
+      );
+    }
+    if (activeTab.kind === 'calendar') {
+      return (
+        <HistoryCalendarView
+          tab={activeTab}
+          onOpenFile={(path) => void ws.openFile(path)}
+          onSaveCalendar={ws.saveCalendarFile}
+          onToast={ws.pushToast}
         />
       );
     }
@@ -784,6 +884,29 @@ export default function App() {
           onCheckoutBranch={(name) => void ws.checkoutBranch(name)}
           onOpenSettings={ws.openSettings}
           onInitGit={() => void ws.initializeGit()}
+        />
+      );
+    }
+    if (section && section.preset === 'history') {
+      return (
+        <HistoryExplorer
+          key={section.id}
+          section={section}
+          snapshot={ws.historySnapshot}
+          loading={ws.historyLoading}
+          error={ws.historyError}
+          activePath={activeTab?.kind === 'file' ? activeTab.path : null}
+          selectedPath={ws.selectedPath}
+          onSelectPath={ws.setSelectedPath}
+          onOpenEvent={(event) => void ws.openFile(event.path)}
+          onCreateEvent={ws.createHistoryEvent}
+          onRefresh={() => {
+            if (ws.activeSectionId) {
+              void ws.loadHistory(ws.activeSectionId);
+            }
+          }}
+          onOpenCalendar={() => ws.openCalendar(section)}
+          onEventMenu={openHistoryEventMenu}
         />
       );
     }
@@ -872,6 +995,7 @@ export default function App() {
     openCommitMenu,
     openEntryMenu,
     openGitChangeMenu,
+    openHistoryEventMenu,
     openNodeMenu,
     section,
     world,

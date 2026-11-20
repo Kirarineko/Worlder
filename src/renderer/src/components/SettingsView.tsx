@@ -381,7 +381,7 @@ export function SettingsView({
             <span>{platform}</span>
           </div>
           <p className="settings-note">
-            当前版本实现基础板块、YAML 属性、全文搜索和本地 Git。角色、城市、历史、生物和地图板块会在后续版本加入。
+            当前版本实现基础、角色、城市和历史板块, 以及 YAML 属性、全文搜索和本地 Git。生物和地图板块会在后续版本加入。
           </p>
         </section>
 

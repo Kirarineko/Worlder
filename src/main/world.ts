@@ -14,6 +14,15 @@ import { shell } from 'electron';
 import { stringify } from 'yaml';
 import { DEFAULT_BASE_FILE, asString, isCardPreset } from '../shared/entries';
 import { parseFrontmatter } from '../shared/frontmatter';
+import {
+  HISTORY_ERA_DIRS,
+  defaultHistoryCalendar,
+  eraDirName,
+  parseHistoryCalendar,
+  parseHistoryEventDocument,
+  resolveHistoryEventParents,
+  sortHistoryEvents
+} from '../shared/history';
 import { SECTION_IMPLEMENTED } from '../shared/ipc';
 import {
   dirnameWorldPath,
@@ -24,10 +33,14 @@ import {
 } from '../shared/paths';
 import type {
   CreateEntryInput,
+  CreateHistoryEventInput,
+  CreateHistoryEventResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   FileNode,
   FileReadResult,
+  HistoryEra,
+  HistorySnapshot,
   RenameEntryInput,
   SearchMatch,
   SearchResponse,
@@ -50,6 +63,10 @@ const MAX_TREE_NODES = 8000;
 const MAX_SEARCH_FILES = 3000;
 const MAX_SEARCH_RESULTS = 300;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_HISTORY_EVENTS = 4000;
+const MAX_HISTORY_FILE_BYTES = 4 * 1024 * 1024;
+const HISTORY_OVERVIEW_FILE = '总览.md';
+const OPTIONAL_DEFAULT_PRESETS = new Set<SectionPreset>(['character', 'city', 'history']);
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 function isSkipped(name: string): boolean {
@@ -106,6 +123,14 @@ function defaultSections(): WorldSectionConfig[] {
       path: 'City',
       order: 2,
       baseFile: DEFAULT_BASE_FILE
+    },
+    {
+      id: 'sec_history',
+      preset: 'history',
+      title: '历史',
+      path: 'history',
+      order: 3,
+      calendar: 'date.json'
     }
   ];
 }
@@ -147,6 +172,41 @@ function sectionTemplate(preset: 'character' | 'city', name: string): string {
       : `# ${name}\n\n在这里写下城市的地理、历史和风貌。\n`;
   const yaml = stringify(data).trimEnd();
   return `---\n${yaml}\n---\n\n${body}`;
+}
+
+function historyEventTemplate(
+  title: string,
+  era: HistoryEra,
+  start: CreateHistoryEventInput['start'],
+  large: boolean,
+  parentId: string | null
+): string {
+  const date =
+    era === 'unknown' || !start
+      ? null
+      : {
+          year: String(start.year),
+          ...(start.month ? { month: start.month } : {}),
+          ...(start.day ? { day: start.day } : {})
+        };
+  const data: Record<string, unknown> = {
+    id: createEntryId(),
+    type: 'history-event',
+    title,
+    start: date,
+    end: null,
+    types: [],
+    countries: [],
+    location: '',
+    summary: '',
+    parentId,
+    color: ''
+  };
+  if (large) {
+    data.large = true;
+  }
+  const yaml = stringify(data).trimEnd();
+  return `---\n${yaml}\n---\n\n# ${title}\n\n在这里写下事件的经过、影响和相关人物。\n`;
 }
 
 function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
@@ -320,17 +380,19 @@ export class WorldService {
       }
     }
     try {
-      await this.ensureCardSections();
+      await this.ensureDefaultSections();
     } catch (error) {
-      console.warn('Failed to add default card sections:', error);
+      console.warn('Failed to add default sections:', error);
     }
     return this.info();
   }
 
-  private async ensureCardSections(): Promise<void> {
+  private async ensureDefaultSections(): Promise<void> {
     const config = this.worldConfig;
     const additions: WorldSectionConfig[] = [];
-    for (const template of defaultSections().filter((section) => isCardPreset(section.preset))) {
+    for (const template of defaultSections().filter((section) =>
+      OPTIONAL_DEFAULT_PRESETS.has(section.preset)
+    )) {
       if (config.sections.some((section) => section.preset === template.preset)) {
         continue;
       }
@@ -341,14 +403,41 @@ export class WorldService {
       }
       additions.push({ ...template, id, path });
     }
-    if (additions.length === 0) {
+    if (additions.length > 0) {
+      for (const section of additions) {
+        await mkdir(join(this.root, ...section.path.split('/')), { recursive: true });
+        await this.ensureSectionLayout(section);
+      }
+      config.sections.push(...additions);
+      await this.writeConfigFile();
+    }
+    for (const section of config.sections) {
+      if (section.preset === 'history') {
+        await this.ensureSectionLayout(section);
+      }
+    }
+  }
+
+  private async ensureSectionLayout(section: WorldSectionConfig): Promise<void> {
+    await this.ensureSectionLayoutAt(this.root, section);
+  }
+
+  private async ensureSectionLayoutAt(
+    rootAbs: string,
+    section: WorldSectionConfig
+  ): Promise<void> {
+    if (section.preset !== 'history') {
       return;
     }
-    for (const section of additions) {
-      await mkdir(join(this.root, ...section.path.split('/')), { recursive: true });
+    const abs = join(rootAbs, ...section.path.split('/'));
+    for (const era of Object.keys(HISTORY_ERA_DIRS) as HistoryEra[]) {
+      await mkdir(join(abs, eraDirName(era)), { recursive: true });
     }
-    config.sections.push(...additions);
-    await this.writeConfigFile();
+    const calendarName = section.calendar ?? 'date.json';
+    const calendarAbs = join(abs, calendarName);
+    if (!existsSync(calendarAbs)) {
+      await writeFile(calendarAbs, defaultHistoryCalendar(createEntryId()), 'utf8');
+    }
   }
 
   private uniqueSectionId(base: string): string {
@@ -372,7 +461,15 @@ export class WorldService {
           path.startsWith(`${candidate}/`) ||
           candidate.startsWith(`${path}/`)
       );
-    const candidates = [base, base === 'Character' ? '角色' : '城市'];
+    const fallbacks =
+      base === 'Character'
+        ? ['角色']
+        : base === 'City'
+          ? ['城市']
+          : base === 'history'
+            ? ['历史', 'History']
+            : [];
+    const candidates = [base, ...fallbacks];
     return candidates.find((candidate) => !conflicts(candidate)) ?? null;
   }
 
@@ -402,6 +499,7 @@ export class WorldService {
     };
     for (const section of config.sections) {
       await mkdir(join(displayRoot, ...section.path.split('/')), { recursive: true });
+      await this.ensureSectionLayoutAt(displayRoot, section);
     }
     const sectionRoot = join(displayRoot, '基础');
     await mkdir(join(displayRoot, '.worlder', 'cache'), { recursive: true });
@@ -482,6 +580,8 @@ export class WorldService {
       if (exists) {
         if (isCardPreset(section.preset)) {
           entryCount = await this.countEntryDirectories(abs);
+        } else if (section.preset === 'history') {
+          entryCount = await this.countHistoryEvents(abs);
         } else if (section.preset === 'basic') {
           entryCount = await this.countFiles(abs);
         }
@@ -532,6 +632,36 @@ export class WorldService {
     } catch {
       return 0;
     }
+  }
+
+  private async countHistoryEvents(dir: string, limit = 5000): Promise<number> {
+    let count = 0;
+    const walk = async (current: string): Promise<void> => {
+      if (count >= limit) {
+        return;
+      }
+      let entries;
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (count >= limit || isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        const abs = join(current, entry.name);
+        if (entry.isDirectory()) {
+          await walk(abs);
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+          count += 1;
+        }
+      }
+    };
+    for (const era of Object.values(HISTORY_ERA_DIRS)) {
+      await walk(join(dir, era));
+    }
+    return count;
   }
 
   private absWorldPath(rel: string): string {
@@ -780,6 +910,218 @@ export class WorldService {
     return {
       path: toPosixPath(targetRel),
       basePath: toPosixPath(`${targetRel}/${baseName}`)
+    };
+  }
+
+  async listHistoryEvents(sectionId: string): Promise<HistorySnapshot> {
+    const { section, abs } = await this.sectionRoot(sectionId);
+    if (section.preset !== 'history') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是历史板块');
+    }
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      return {
+        events: [],
+        calendarPath: toPosixPath(
+          `${section.path}/${section.calendar ?? 'date.json'}`
+        ),
+        calendarName: null,
+        calendarError: '历史板块目录不存在',
+        warnings: []
+      };
+    }
+    if (!info.isDirectory()) {
+      throw new AppError('SECTION_PRESET_INVALID', '历史板块路径不是目录');
+    }
+    await this.assertRealPathInside(abs, true);
+
+    const calendarName = section.calendar ?? 'date.json';
+    const calendarPath = toPosixPath(`${section.path}/${calendarName}`);
+    let calendarDisplayName: string | null = null;
+    let calendarError: string | null = null;
+    try {
+      const text = await readFile(join(abs, calendarName), 'utf8');
+      const parsed = parseHistoryCalendar(text);
+      calendarDisplayName = parsed.calendar?.name ?? null;
+      calendarError = parsed.error;
+    } catch {
+      calendarError = `历法文件缺失: ${calendarName}`;
+    }
+
+    const events: HistorySnapshot['events'] = [];
+    const warnings: string[] = [];
+    const walk = async (current: string, relDir: string, depth: number): Promise<void> => {
+      if (events.length >= MAX_HISTORY_EVENTS || depth > 24) {
+        return;
+      }
+      let entries;
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (events.length >= MAX_HISTORY_EVENTS) {
+          warnings.push(`事件数量超过 ${MAX_HISTORY_EVENTS}, 只显示前 ${MAX_HISTORY_EVENTS} 个`);
+          return;
+        }
+        if (isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+        const childAbs = join(current, entry.name);
+        if (entry.isDirectory()) {
+          await walk(childAbs, rel, depth + 1);
+          continue;
+        }
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) {
+          continue;
+        }
+        let fileInfo;
+        try {
+          fileInfo = await stat(childAbs);
+        } catch {
+          continue;
+        }
+        if (fileInfo.size > MAX_HISTORY_FILE_BYTES) {
+          warnings.push(`${rel}: 文件过大, 已跳过`);
+          continue;
+        }
+        let content: string;
+        try {
+          content = await readFile(childAbs, 'utf8');
+        } catch {
+          warnings.push(`${rel}: 无法读取`);
+          continue;
+        }
+        const event = parseHistoryEventDocument({
+          sectionPath: section.path,
+          relativePath: rel,
+          content
+        });
+        if (!event) {
+          continue;
+        }
+        if (event.error) {
+          warnings.push(`${rel}: ${event.error}`);
+        }
+        events.push(event);
+      }
+    };
+
+    for (const era of Object.keys(HISTORY_ERA_DIRS) as HistoryEra[]) {
+      await walk(join(abs, eraDirName(era)), eraDirName(era), 0);
+    }
+
+    const sorted = sortHistoryEvents(events);
+    resolveHistoryEventParents(sorted);
+    return {
+      events: sorted,
+      calendarPath,
+      calendarName: calendarDisplayName,
+      calendarError,
+      warnings
+    };
+  }
+
+  async createHistoryEvent(
+    input: CreateHistoryEventInput
+  ): Promise<CreateHistoryEventResult> {
+    const { section, abs } = await this.sectionRoot(input.sectionId);
+    if (section.preset !== 'history') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是历史板块');
+    }
+    const title = checkTitle(input.title);
+    const nameError = validateEntryName(title);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    if (!Object.prototype.hasOwnProperty.call(HISTORY_ERA_DIRS, input.era)) {
+      throw new AppError('ERA_INVALID', '无效的历史纪元');
+    }
+    const era = input.era;
+    const large = input.large === true;
+    let start = input.start;
+    if (era === 'unknown') {
+      start = null;
+    } else {
+      if (!start || !Number.isFinite(start.year)) {
+        throw new AppError('START_REQUIRED', '事件需要起始年份');
+      }
+      const year = Math.trunc(start.year);
+      if (era === 'before' && year > 0) {
+        start = { ...start, year: -year };
+      } else if (era === 'after' && year < 0) {
+        throw new AppError('START_INVALID', '元年后事件不能使用负数年份');
+      } else if (era === 'future' && year < 0) {
+        throw new AppError('START_INVALID', '未来事件不能使用负数年份');
+      }
+      start = {
+        year: era === 'before' ? -Math.abs(start.year) : Math.trunc(start.year),
+        month:
+          start.month !== null && start.month !== undefined && start.month >= 1
+            ? Math.trunc(start.month)
+            : null,
+        day:
+          start.day !== null && start.day !== undefined && start.day >= 1
+            ? Math.trunc(start.day)
+            : null
+      };
+    }
+
+    let targetDirRel = `${section.path}/${eraDirName(era)}`;
+    let targetRel = `${targetDirRel}/${title}`;
+    let parentId = input.parentId?.trim() || null;
+    if (input.parentPath) {
+      const parentRel = normalizeWorldPath(input.parentPath);
+      this.sectionByPath(parentRel);
+      const parentFile = await this.readFile(parentRel);
+      if (parentFile.kind !== 'text') {
+        throw new AppError('PARENT_INVALID', '父事件不是可读取的文档');
+      }
+      const parentDirRel = dirnameWorldPath(parentRel);
+      targetDirRel = parentDirRel;
+      targetRel = `${parentDirRel}/${title}`;
+      if (!parentId) {
+        const parentFrontmatter = parseFrontmatter(parentFile.content ?? '');
+        parentId =
+          asString(parentFrontmatter.data?.id) ??
+          asString(parentFrontmatter.data?.title) ??
+          null;
+      }
+    }
+    this.sectionByPath(targetRel);
+    if (!existsSync(abs)) {
+      await mkdir(abs, { recursive: true });
+    }
+    const realSection = await realpath(abs);
+    this.assertInside(this.realRoot ?? this.root, realSection);
+    const targetDirAbs = join(this.root, ...targetDirRel.split('/'));
+    this.assertInside(realSection, targetDirAbs);
+    const targetAbs = join(targetDirAbs, title);
+    if (existsSync(targetAbs)) {
+      throw new AppError('ENTRY_EXISTS', '同名事件已存在');
+    }
+    await mkdir(targetDirAbs, { recursive: true });
+    await mkdir(targetAbs);
+    try {
+      await writeFile(
+        join(targetAbs, HISTORY_OVERVIEW_FILE),
+        historyEventTemplate(title, era, start, large, parentId),
+        { encoding: 'utf8', flag: 'wx' }
+      );
+    } catch (error) {
+      await rm(targetAbs, { recursive: true, force: true }).catch(() => undefined);
+      throw new AppError(
+        'ENTRY_CREATE_FAILED',
+        '无法创建事件文档',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+    return {
+      path: toPosixPath(`${targetRel}/${HISTORY_OVERVIEW_FILE}`)
     };
   }
 

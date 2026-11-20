@@ -38,6 +38,9 @@ function countLabel(section: WorldInfo['sections'][number]): string {
   if (section.preset === 'city') {
     return `${section.entryCount} 座城市`;
   }
+  if (section.preset === 'history') {
+    return `${section.entryCount} 个事件`;
+  }
   return `${section.entryCount} 个文件`;
 }
 
