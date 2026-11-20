@@ -54,6 +54,98 @@ export interface CreateSectionEntryInput {
   name: string;
 }
 
+export type HistoryEra = 'before' | 'after' | 'future' | 'unknown';
+
+export interface HistoryDate {
+  year: number;
+  month: number | null;
+  day: number | null;
+}
+
+export interface HistoryEvent {
+  path: string;
+  relativePath: string;
+  title: string;
+  era: HistoryEra;
+  start: HistoryDate | null;
+  end: HistoryDate | null;
+  types: string[];
+  countries: string[];
+  location: string | null;
+  summary: string;
+  bodyText: string;
+  parentId: string | null;
+  parentPath: string | null;
+  parentTitle: string | null;
+  color: string | null;
+  id: string | null;
+  childCount: number;
+  error: string | null;
+  warnings: string[];
+}
+
+export interface HistorySnapshot {
+  events: HistoryEvent[];
+  calendarPath: string;
+  calendarName: string | null;
+  calendarError: string | null;
+  warnings: string[];
+}
+
+export interface CreateHistoryEventInput {
+  sectionId: string;
+  title: string;
+  era: HistoryEra;
+  start: HistoryDate | null;
+}
+
+export interface CreateHistoryEventResult {
+  path: string;
+}
+
+export interface HistoryCalendarMonth {
+  name: string;
+  days: number;
+}
+
+export interface HistoryCalendarDate {
+  year: number;
+  month: number;
+  day: number;
+}
+
+export interface HistoryCalendarEvent {
+  title: string;
+  note: string;
+  color: string | null;
+  start: HistoryCalendarDate;
+  end: HistoryCalendarDate | null;
+  allDay: boolean;
+  startTime: string | null;
+  endTime: string | null;
+  recurrence: string | null;
+}
+
+export interface HistoryCalendarLeap {
+  kind: string;
+  interval: number | null;
+  anchorYear: number;
+  additions: Array<{ month: number; days: number }>;
+  patterns: Array<string | number>;
+  overrides: Record<string, unknown>;
+}
+
+export interface HistoryCalendar {
+  name: string;
+  months: HistoryCalendarMonth[];
+  weekdays: string[];
+  weekdayOffset: number;
+  leap: HistoryCalendarLeap;
+  events: HistoryCalendarEvent[];
+  holidays: HistoryCalendarEvent[];
+  raw: Record<string, unknown>;
+}
+
 export interface CreateSectionEntryResult {
   path: string;
   basePath: string;

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+  CalendarDays,
   FileDiff,
   FileText,
   History,
@@ -26,6 +27,9 @@ function iconFor(tab: OpenTab): LucideIcon {
   }
   if (tab.kind === 'history') {
     return History;
+  }
+  if (tab.kind === 'calendar') {
+    return CalendarDays;
   }
   return Settings;
 }

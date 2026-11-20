@@ -1,6 +1,8 @@
 import {
   ArrowRight,
   BookOpen,
+  CalendarDays,
+  Clock3,
   FileText,
   FolderOpen,
   GitBranch,
@@ -40,6 +42,9 @@ function sectionSummary(section: SectionInfo | null): string {
   if (section.preset === 'city') {
     return `${section.entryCount} 座城市`;
   }
+  if (section.preset === 'history') {
+    return `${section.entryCount} 个事件`;
+  }
   return `${section.entryCount} 个文件`;
 }
 
@@ -50,6 +55,9 @@ function sectionDescription(section: SectionInfo | null): string {
   if (section?.preset === 'city') {
     return '城市卡片、筛选和资料树。人口、地位和立场都可以作为线索。';
   }
+  if (section?.preset === 'history') {
+    return '历史时间线、未来与未知事件, 以及独立的世界历法。';
+  }
   return 'Markdown 文档、YAML 属性和文件树。基础板块是整个世界的起点。';
 }
 
@@ -59,6 +67,9 @@ function createLabel(section: SectionInfo | null): string {
   }
   if (section?.preset === 'city') {
     return '新建城市';
+  }
+  if (section?.preset === 'history') {
+    return '打开日历';
   }
   return '新建文档';
 }
@@ -116,7 +127,7 @@ export function HomeView({
           <section className="home-card">
             <div className="home-card-head">
               <span className="home-card-icon">
-                <BookOpen size={18} />
+                {section?.preset === 'history' ? <Clock3 size={18} /> : <BookOpen size={18} />}
               </span>
               <div>
                 <h2>{section?.title ?? '基础'}</h2>
@@ -135,7 +146,7 @@ export function HomeView({
                 onClick={onCreateEntry}
                 disabled={!section}
               >
-                <Plus size={12} />
+                {section?.preset === 'history' ? <CalendarDays size={12} /> : <Plus size={12} />}
                 {createLabel(section)}
               </button>
             </div>

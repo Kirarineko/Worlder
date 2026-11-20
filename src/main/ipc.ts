@@ -5,7 +5,9 @@ import type {
   AppResult,
   Bootstrap,
   CreateEntryInput,
+  CreateHistoryEventInput,
   CreateSectionEntryInput,
+  HistoryEra,
   PreferencesPatch,
   RenameEntryInput
 } from '../shared/types';
@@ -50,6 +52,22 @@ function requireStringArray(value: unknown, field: string): string[] {
     throw new AppError('INVALID_ARGUMENT', `${field} 必须是字符串数组`);
   }
   return value as string[];
+}
+
+function optionalNumber(value: unknown, field: string): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  throw new AppError('INVALID_ARGUMENT', `${field} 必须是数字`);
 }
 
 function requireObject(value: unknown, field: string): Record<string, unknown> {
@@ -162,6 +180,44 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       name: requireString(value.name, 'name')
     };
     return workspace.world.createSectionEntry(entry);
+  });
+
+  register(IPC.listHistoryEvents, async (sectionId) =>
+    workspace.world.listHistoryEvents(requireString(sectionId, 'sectionId'))
+  );
+
+  register(IPC.createHistoryEvent, async (input) => {
+    const value = requireObject(input, 'input');
+    const eraValue = requireString(value.era, 'era');
+    if (!['before', 'after', 'future', 'unknown'].includes(eraValue)) {
+      throw new AppError('INVALID_ARGUMENT', 'era 无效');
+    }
+    let start: CreateHistoryEventInput['start'] = null;
+    if (value.start !== null && value.start !== undefined) {
+      const raw = requireObject(value.start, 'start');
+      const year = optionalNumber(raw.year, 'start.year');
+      if (year === null) {
+        throw new AppError('INVALID_ARGUMENT', 'start.year 不能为空');
+      }
+      start = {
+        year: Math.trunc(year),
+        month: optionalNumber(raw.month, 'start.month'),
+        day: optionalNumber(raw.day, 'start.day')
+      };
+      if (start.month !== null) {
+        start.month = Math.trunc(start.month);
+      }
+      if (start.day !== null) {
+        start.day = Math.trunc(start.day);
+      }
+    }
+    const event: CreateHistoryEventInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      title: requireString(value.title, 'title'),
+      era: eraValue as HistoryEra,
+      start
+    };
+    return workspace.world.createHistoryEvent(event);
   });
 
   register(IPC.readFile, async (path) => workspace.world.readFile(requireString(path, 'path')));

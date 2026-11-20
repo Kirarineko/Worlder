@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,12 +37,12 @@ afterEach(async () => {
 });
 
 describe('WorldService', () => {
-  it('creates and opens a world with basic, character and city sections', async () => {
+  it('creates and opens a world with basic, character, city and history sections', async () => {
     const root = await makeRoot();
     const service = new WorldService();
     const info = await service.create(root);
 
-    expect(info.sections).toHaveLength(3);
+    expect(info.sections).toHaveLength(4);
     expect(info.sections[0]).toMatchObject({
       id: 'sec_basic',
       preset: 'basic',
@@ -67,11 +68,25 @@ describe('WorldService', () => {
       implemented: true,
       entryCount: 0
     });
+    expect(info.sections[3]).toMatchObject({
+      id: 'sec_history',
+      preset: 'history',
+      title: '历史',
+      path: 'history',
+      calendar: 'date.json',
+      implemented: true,
+      entryCount: 0
+    });
+    expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
+    expect(existsSync(join(root, 'history', '元年后'))).toBe(true);
+    expect(existsSync(join(root, 'history', '未来'))).toBe(true);
+    expect(existsSync(join(root, 'history', '未知'))).toBe(true);
+    expect(existsSync(join(root, 'history', 'date.json'))).toBe(true);
 
     const reopened = new WorldService();
     const reopenedInfo = await reopened.open(root);
     expect(reopenedInfo.title).toBe(info.title);
-    expect(reopenedInfo.sections).toHaveLength(3);
+    expect(reopenedInfo.sections).toHaveLength(4);
   });
 
   it('creates and lists character and city card entries', async () => {
@@ -156,6 +171,101 @@ describe('WorldService', () => {
     ).rejects.toThrow();
   });
 
+  it('lists legacy history files and creates new event folders', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    await mkdir(join(root, 'history', '元年前', '沉渊战争'), { recursive: true });
+    await mkdir(join(root, 'history', '未知', '数字生命'), { recursive: true });
+    await writeFile(
+      join(root, 'history', '元年前', '0004_沉渊战争.md'),
+      '# 沉渊战争\n\n> 没有前线的战争。\n',
+      'utf8'
+    );
+    await writeFile(
+      join(root, 'history', '元年前', '沉渊战争', '0003_北境裂谷.md'),
+      '# 北境裂谷\n\n> 双方隔着裂谷相持。\n',
+      'utf8'
+    );
+    await writeFile(
+      join(root, 'history', '元年后', '001_肃清纪.md'),
+      '# 肃清纪\n\n> 恐惧没有结束。\n',
+      'utf8'
+    );
+    await writeFile(
+      join(root, 'history', '未知', '数字生命', '总览.md'),
+      '# 数字生命\n',
+      'utf8'
+    );
+
+    const snapshot = await service.listHistoryEvents('sec_history');
+    expect(snapshot.calendarName).toBe('世界历');
+    expect(snapshot.calendarError).toBeNull();
+    expect(snapshot.events).toHaveLength(4);
+    const war = snapshot.events.find((event) => event.title === '沉渊战争');
+    const child = snapshot.events.find((event) => event.title === '北境裂谷');
+    const unknown = snapshot.events.find((event) => event.title === '数字生命');
+    expect(war).toMatchObject({
+      era: 'before',
+      summary: '没有前线的战争。',
+      childCount: 1
+    });
+    expect(war?.start?.year).toBe(-4);
+    expect(child).toMatchObject({ era: 'before', parentTitle: '沉渊战争' });
+    expect(child?.start?.year).toBe(-3);
+    expect(child?.parentPath).toBe(war?.path);
+    expect(unknown).toMatchObject({ era: 'unknown', start: null });
+
+    const created = await service.createHistoryEvent({
+      sectionId: 'sec_history',
+      title: '新事件',
+      era: 'after',
+      start: { year: 5, month: 2, day: 3 }
+    });
+    expect(created.path).toBe('history/元年后/新事件/总览.md');
+    const text = await readFile(
+      join(root, 'history', '元年后', '新事件', '总览.md'),
+      'utf8'
+    );
+    expect(text).toContain('type: history-event');
+    expect(text).toContain('title: 新事件');
+    expect(text).toContain('year: "5"');
+
+    const updated = await service.listHistoryEvents('sec_history');
+    const added = updated.events.find((event) => event.title === '新事件');
+    expect(added?.start).toMatchObject({ year: 5, month: 2, day: 3 });
+    expect((await service.info()).sections.find((item) => item.preset === 'history')?.entryCount).toBe(5);
+  });
+
+  it('keeps an existing calendar file when opening an older world', async () => {
+    const root = await makeRoot();
+    await mkdir(join(root, '基础'));
+    await mkdir(join(root, 'history'));
+    await writeFile(
+      join(root, 'history', 'date.json'),
+      JSON.stringify({ name: '旧历', calendar: { months: [{ name: '一月', days: 30 }] } }),
+      'utf8'
+    );
+    await writeFile(
+      join(root, 'worlder.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        title: '旧世界',
+        sections: [
+          { id: 'sec_basic', preset: 'basic', title: '基础', path: '基础', order: 0 }
+        ]
+      }),
+      'utf8'
+    );
+
+    const info = await new WorldService().open(root);
+    expect(info.sections.find((item) => item.preset === 'history')?.path).toBe('history');
+    const text = await readFile(join(root, 'history', 'date.json'), 'utf8');
+    expect(text).toContain('旧历');
+    expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
+  });
+
   it('reports missing and invalid base files without hiding entries', async () => {
     const root = await makeRoot();
     const service = new WorldService();
@@ -173,7 +283,7 @@ describe('WorldService', () => {
     expect(entries.find((entry) => entry.dirName === '坏档案')?.error).toBeTruthy();
   });
 
-  it('adds missing character and city sections when opening an older world', async () => {
+  it('adds missing character, city and history sections when opening an older world', async () => {
     const root = await makeRoot();
     await mkdir(join(root, '基础'));
     await writeFile(
@@ -192,10 +302,14 @@ describe('WorldService', () => {
     expect(info.sections.map((section) => section.preset)).toEqual([
       'basic',
       'character',
-      'city'
+      'city',
+      'history'
     ]);
     expect(info.sections.find((item) => item.preset === 'character')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'city')?.exists).toBe(true);
+    expect(info.sections.find((item) => item.preset === 'history')?.exists).toBe(true);
+    expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
+    expect(existsSync(join(root, 'history', 'date.json'))).toBe(true);
 
     const raw = JSON.parse(await readFile(join(root, 'worlder.json'), 'utf8')) as {
       sections: Array<{ preset: string }>;
@@ -203,7 +317,8 @@ describe('WorldService', () => {
     expect(raw.sections.map((section) => section.preset)).toEqual([
       'basic',
       'character',
-      'city'
+      'city',
+      'history'
     ]);
   });
 

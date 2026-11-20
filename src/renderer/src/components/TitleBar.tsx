@@ -28,11 +28,13 @@ export function TitleBar({
       ? activeTab.title
       : activeTab?.kind === 'history'
         ? 'Git 历史'
-        : activeTab?.kind === 'settings'
-          ? '设置'
-          : activeTab?.kind === 'diff'
-            ? activeTab.title
-            : null;
+        : activeTab?.kind === 'calendar'
+          ? '日历'
+          : activeTab?.kind === 'settings'
+            ? '设置'
+            : activeTab?.kind === 'diff'
+              ? activeTab.title
+              : null;
   const showCrumbs = Boolean(world) && panel !== 'home';
   const panelLabel =
     panel === 'git'

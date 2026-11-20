@@ -1,6 +1,8 @@
 import type {
   Bootstrap,
   CreateEntryInput,
+  CreateHistoryEventInput,
+  CreateHistoryEventResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   FileNode,
@@ -11,6 +13,7 @@ import type {
   GitDiff,
   GitIdentity,
   GitStatusData,
+  HistorySnapshot,
   RenameEntryInput,
   SearchResponse,
   SectionEntry,
@@ -30,6 +33,8 @@ export interface WorlderApi {
   listTree(sectionId: string): Promise<FileNode[]>;
   listSectionEntries(sectionId: string): Promise<SectionEntry[]>;
   createSectionEntry(input: CreateSectionEntryInput): Promise<CreateSectionEntryResult>;
+  listHistoryEvents(sectionId: string): Promise<HistorySnapshot>;
+  createHistoryEvent(input: CreateHistoryEventInput): Promise<CreateHistoryEventResult>;
   readFile(path: string): Promise<FileReadResult>;
   writeFile(path: string, content: string): Promise<{ mtime: number }>;
   createEntry(input: CreateEntryInput): Promise<{ path: string }>;
