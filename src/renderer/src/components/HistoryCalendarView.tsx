@@ -1,58 +1,111 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   FileText,
-  RefreshCw
+  RefreshCw,
+  Settings2
 } from 'lucide-react';
-import type { HistoryCalendar, HistoryCalendarEvent } from '@shared/types';
+import type {
+  HistoryCalendar,
+  HistoryCalendarLabels,
+  HistoryCalendarOccurrence
+} from '@shared/types';
 import {
   calendarDayLabels,
   calendarEventsForDay,
-  calendarEventsForMonth,
+  calendarOccurrencesByDay,
   daysInMonth,
   formatHistoryYear,
   parseHistoryCalendar,
+  serializeHistoryCalendar,
   weekdayIndex
 } from '@shared/history';
 import type { CalendarTab } from '../state/types';
+import { CalendarEditor } from './CalendarEditor';
 
 interface Props {
   tab: CalendarTab;
   onOpenFile: (path: string) => void;
+  onSaveCalendar: (path: string, content: string) => Promise<void>;
+  onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-function eventTime(event: HistoryCalendarEvent): string {
+const EMPTY_LABELS: HistoryCalendarLabels = {
+  lunar: '',
+  lunarFull: '',
+  solarTerm: '',
+  festival: ''
+};
+
+function eventTime(event: HistoryCalendarOccurrence): string {
   if (event.allDay) {
     return '全天';
   }
   return [event.startTime, event.endTime].filter(Boolean).join(' - ') || '全天';
 }
 
-function recurrenceLabel(event: HistoryCalendarEvent): string {
-  if (event.recurrence === 'yearly') {
-    return '每年重复';
+function sourceLabel(event: HistoryCalendarOccurrence): string {
+  if (event.source === 'fixed-holiday') {
+    return '固定节日';
   }
-  if (event.recurrence === 'monthly') {
-    return '每月重复';
+  if (event.source === 'lunar-holiday') {
+    return '农历节日';
   }
-  return '';
+  return '日历事件';
 }
 
-export function HistoryCalendarView({ tab, onOpenFile }: Props) {
+function safeDays(calendar: HistoryCalendar | null, year: number, month: number): number {
+  if (!calendar) {
+    return 0;
+  }
+  try {
+    return daysInMonth(calendar, year, month);
+  } catch {
+    return 0;
+  }
+}
+
+function safeWeekday(
+  calendar: HistoryCalendar | null,
+  year: number,
+  month: number
+): number {
+  if (!calendar) {
+    return 0;
+  }
+  try {
+    return weekdayIndex(calendar, { year, month, day: 1 });
+  } catch {
+    return 0;
+  }
+}
+
+export function HistoryCalendarView({
+  tab,
+  onOpenFile,
+  onSaveCalendar,
+  onToast
+}: Props) {
   const [calendar, setCalendar] = useState<HistoryCalendar | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [year, setYear] = useState(0);
   const [month, setMonth] = useState(1);
   const [selectedDay, setSelectedDay] = useState(1);
   const [yearText, setYearText] = useState('0');
+  const [editing, setEditing] = useState(false);
+  const editingRef = useRef(false);
+
+  editingRef.current = editing;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setWarnings([]);
     try {
       const result = await window.worlder.readFile(tab.calendarPath);
       if (result.kind !== 'text' || result.content === undefined) {
@@ -63,6 +116,7 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
       const parsed = parseHistoryCalendar(result.content);
       setCalendar(parsed.calendar);
       setError(parsed.error);
+      setWarnings(parsed.warnings);
     } catch (loadError) {
       setCalendar(null);
       setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -77,7 +131,7 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
 
   useEffect(() => {
     const off = window.worlder.onWorldChanged((event) => {
-      if (event.paths.includes(tab.calendarPath)) {
+      if (event.paths.includes(tab.calendarPath) && !editingRef.current) {
         void load();
       }
     });
@@ -93,36 +147,44 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
   }, [year, month]);
 
   const monthCount = calendar?.months.length ?? 0;
-  const days = calendar ? daysInMonth(calendar, year, month) : 0;
-  const firstWeekday = calendar
-    ? weekdayIndex(calendar, { year, month, day: 1 })
-    : 0;
+  const days = safeDays(calendar, year, month);
+  const firstWeekday = safeWeekday(calendar, year, month);
   const weekdayCount = calendar?.weekdays.length ?? 7;
-  const monthEvents = useMemo(
-    () => (calendar ? calendarEventsForMonth(calendar, year, month) : []),
-    [calendar, year, month]
-  );
-  const eventsByDay = useMemo(() => {
-    const map = new Map<number, HistoryCalendarEvent[]>();
-    for (const event of monthEvents) {
-      const list = map.get(event.start.day) ?? [];
-      list.push(event);
-      map.set(event.start.day, list);
+  const monthEvents = useMemo(() => {
+    if (!calendar || days === 0) {
+      return new Map<number, HistoryCalendarOccurrence[]>();
+    }
+    try {
+      return calendarOccurrencesByDay(calendar, year, month);
+    } catch {
+      return new Map<number, HistoryCalendarOccurrence[]>();
+    }
+  }, [calendar, year, month, days]);
+  const labelsByDay = useMemo(() => {
+    const map = new Map<number, HistoryCalendarLabels>();
+    if (!calendar || days === 0) {
+      return map;
+    }
+    for (let day = 1; day <= days; day += 1) {
+      try {
+        map.set(day, calendarDayLabels(calendar, { year, month, day }));
+      } catch {
+        map.set(day, EMPTY_LABELS);
+      }
     }
     return map;
-  }, [monthEvents]);
-  const dayEvents = useMemo(
-    () =>
-      calendar ? calendarEventsForDay(calendar, year, month, selectedDay) : [],
-    [calendar, year, month, selectedDay]
-  );
-  const selectedLabels = useMemo(
-    () =>
-      calendar
-        ? calendarDayLabels(calendar, { year, month, day: selectedDay })
-        : { lunar: '', festival: '' },
-    [calendar, year, month, selectedDay]
-  );
+  }, [calendar, year, month, days]);
+  const dayEvents = useMemo(() => {
+    if (!calendar || days === 0) {
+      return [];
+    }
+    try {
+      return calendarEventsForDay(calendar, year, month, selectedDay);
+    } catch {
+      return [];
+    }
+  }, [calendar, year, month, selectedDay, days]);
+  const selectedLabels = labelsByDay.get(selectedDay) ?? EMPTY_LABELS;
   const cellCount = Math.max(
     weekdayCount,
     Math.ceil((firstWeekday + days) / Math.max(1, weekdayCount)) * weekdayCount
@@ -146,10 +208,25 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
 
   const commitYear = () => {
     const parsed = Number(yearText.trim());
-    if (Number.isFinite(parsed)) {
+    if (Number.isFinite(parsed) && Number.isSafeInteger(Math.trunc(parsed))) {
       setYear(Math.trunc(parsed));
     } else {
       setYearText(String(year));
+    }
+  };
+
+  const saveCalendar = async (next: HistoryCalendar) => {
+    try {
+      await onSaveCalendar(tab.calendarPath, serializeHistoryCalendar(next));
+      setEditing(false);
+      onToast('历法已保存', 'success');
+      await load();
+    } catch (saveError) {
+      onToast(
+        saveError instanceof Error ? saveError.message : String(saveError),
+        'error'
+      );
+      throw saveError;
     }
   };
 
@@ -163,22 +240,41 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
           <div>
             <div className="calendar-title">{calendar?.name ?? '日历'}</div>
             <div className="calendar-subtitle">
-              {calendar
-                ? `${calendar.months.length} 月 · ${weekdayCount} 天一周`
-                : '历史板块历法'}
+              {editing
+                ? '正在编辑历法'
+                : calendar
+                  ? `${calendar.months.length} 月 · ${weekdayCount} 天一周`
+                  : '历史板块历法'}
             </div>
           </div>
         </div>
         <div className="calendar-actions">
+          {calendar && (
+            <button
+              type="button"
+              className={`button small${editing ? ' active' : ''}`}
+              onClick={() => setEditing((value) => !value)}
+            >
+              <Settings2 size={12} />
+              {editing ? '返回日历' : '历法设置'}
+            </button>
+          )}
+          {!editing && (
+            <button
+              type="button"
+              className="button small"
+              onClick={() => onOpenFile(tab.calendarPath)}
+            >
+              <FileText size={12} />
+              高级编辑
+            </button>
+          )}
           <button
             type="button"
-            className="button small"
-            onClick={() => onOpenFile(tab.calendarPath)}
+            className="icon-button"
+            title="刷新"
+            onClick={() => void load()}
           >
-            <FileText size={12} />
-            编辑 date.json
-          </button>
-          <button type="button" className="icon-button" title="刷新" onClick={() => void load()}>
             <RefreshCw size={14} />
           </button>
         </div>
@@ -195,14 +291,48 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
         <div className="calendar-empty">
           <AlertTriangle size={20} />
           <span>{error}</span>
-          <button type="button" className="button small" onClick={() => onOpenFile(tab.calendarPath)}>
+          <button
+            type="button"
+            className="button small"
+            onClick={() => onOpenFile(tab.calendarPath)}
+          >
             打开文件修复
           </button>
         </div>
       )}
 
-      {calendar && (
+      {calendar && editing && (
+        <CalendarEditor
+          calendar={calendar}
+          suggestedDate={{ year, month, day: selectedDay }}
+          onSave={saveCalendar}
+          onCancel={() => setEditing(false)}
+          onOpenRaw={() => onOpenFile(tab.calendarPath)}
+        />
+      )}
+
+      {calendar && !editing && (
         <div className="calendar-scroll">
+          {(error || warnings.length > 0) && (
+            <div className="calendar-notice">
+              <AlertTriangle size={13} />
+              <div>
+                {error && <div>{error}</div>}
+                {warnings.slice(0, 6).map((warning, index) => (
+                  <div key={`${warning}-${index}`}>{warning}</div>
+                ))}
+                {warnings.length > 6 && <div>还有 {warnings.length - 6} 条提示</div>}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setEditing(true)}
+                >
+                  打开历法设置
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="calendar-month-bar">
             <button
               type="button"
@@ -253,9 +383,12 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
             </span>
           </div>
 
-          <div className="calendar-grid" style={{ '--weekday-count': weekdayCount } as React.CSSProperties}>
-            {calendar.weekdays.map((weekday) => (
-              <div className="calendar-weekday" key={weekday}>
+          <div
+            className="calendar-grid"
+            style={{ '--weekday-count': weekdayCount } as React.CSSProperties}
+          >
+            {calendar.weekdays.map((weekday, index) => (
+              <div className="calendar-weekday" key={`${weekday}-${index}`}>
                 {weekday}
               </div>
             ))}
@@ -264,11 +397,11 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
               if (day < 1 || day > days) {
                 return <div className="calendar-cell blank" key={`blank-${index}`} />;
               }
-              const events = eventsByDay.get(day) ?? [];
+              const events = (monthEvents.get(day) ?? []).filter(
+                (event) => event.source === 'event'
+              );
               const selected = day === selectedDay;
-              const labels = calendar
-                ? calendarDayLabels(calendar, { year, month, day })
-                : { lunar: '', festival: '' };
+              const labels = labelsByDay.get(day) ?? EMPTY_LABELS;
               return (
                 <button
                   type="button"
@@ -290,8 +423,10 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
                   <span className="calendar-day-events">
                     {events.slice(0, 2).map((event, eventIndex) => (
                       <span
-                        className="calendar-day-event"
-                        key={`${event.title}-${eventIndex}`}
+                        className={`calendar-day-event${
+                          event.source === 'event' ? '' : ' holiday'
+                        }`}
+                        key={`${event.id}-${event.key}-${eventIndex}`}
                         style={{ color: event.color ?? undefined }}
                       >
                         <span
@@ -314,9 +449,9 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
             <div className="calendar-day-head">
               <span>
                 {formatHistoryYear(year)} {monthLabel} {selectedDay} 日
-                {selectedLabels.lunar && (
+                {selectedLabels.lunarFull && (
                   <span className="calendar-day-head-lunar">
-                    {selectedLabels.lunar}
+                    {selectedLabels.lunarFull}
                   </span>
                 )}
                 {selectedLabels.festival && (
@@ -325,27 +460,27 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
                   </span>
                 )}
               </span>
-              <span className="muted">{dayEvents.length} 个日历事件</span>
+              <span className="muted">{dayEvents.length} 个日程</span>
             </div>
             {dayEvents.length === 0 ? (
-              <div className="calendar-day-empty">这一天没有日历事件</div>
+              <div className="calendar-day-empty">这一天没有日程或节日</div>
             ) : (
               <div className="calendar-day-list">
                 {dayEvents.map((event, index) => (
                   <article
                     className="calendar-event-row"
-                    key={`${event.title}-${index}`}
+                    key={`${event.id}-${event.key}-${index}`}
                     style={{ borderLeftColor: event.color ?? undefined }}
                   >
                     <div className="calendar-event-main">
                       <div className="calendar-event-title">{event.title}</div>
                       <div className="calendar-event-meta">
                         <span>{eventTime(event)}</span>
-                        {recurrenceLabel(event) && (
-                          <span>· {recurrenceLabel(event)}</span>
-                        )}
+                        <span>· {sourceLabel(event)}</span>
                       </div>
-                      {event.note && <div className="calendar-event-note">{event.note}</div>}
+                      {event.note && (
+                        <div className="calendar-event-note">{event.note}</div>
+                      )}
                     </div>
                   </article>
                 ))}

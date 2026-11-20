@@ -250,10 +250,10 @@ describe('history calendar', () => {
     if (!parsed) {
       throw new Error('lunar calendar was not parsed');
     }
-    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 27 }).lunar).toBe(
-      '八月十五'
+    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 27 }).lunarFull).toBe(
+      '丁未年八月十五'
     );
-    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 23 }).festival).toBe(
+    expect(calendarDayLabels(parsed, { year: 81, month: 10, day: 5 }).festival).toBe(
       '秋分'
     );
     expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 1 }).festival).toBe(

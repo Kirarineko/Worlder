@@ -728,6 +728,39 @@ export function useWorkspace() {
     [pushToast]
   );
 
+  const saveCalendarFile = useCallback(
+    async (path: string, content: string): Promise<void> => {
+      const openTab = tabsRef.current.find(
+        (tab) => tab.kind === 'file' && tab.path === path
+      );
+      if (openTab?.kind === 'file' && openTab.dirty) {
+        throw new Error('date.json 还有未保存的修改, 请先保存或关闭该标签页');
+      }
+      const result = await window.worlder.writeFile(path, content);
+      const size = new TextEncoder().encode(content).length;
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.kind === 'file' && tab.path === path
+            ? {
+                ...tab,
+                content,
+                size,
+                mtime: result.mtime,
+                dirty: false,
+                loading: false,
+                fileKind: 'text'
+              }
+            : tab
+        )
+      );
+      const sectionId = activeSectionRef.current;
+      if (sectionId) {
+        await loadHistory(sectionId);
+      }
+    },
+    [loadHistory]
+  );
+
   const flushWorkspace = useCallback(async (): Promise<boolean> => {
     if (!(await flushAllSaves())) {
       pushToast('保存失败, 操作已取消', 'error');
@@ -1832,6 +1865,7 @@ export function useWorkspace() {
     closeAllTabs,
     updateFileContent,
     saveFile,
+    saveCalendarFile,
     setFileMode,
     setFileProperties,
     setFileYamlSource,

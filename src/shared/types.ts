@@ -118,25 +118,65 @@ export interface HistoryCalendarDate {
   day: number;
 }
 
-export interface HistoryCalendarEvent {
+export type HistoryCalendarFrequency =
+  | 'none'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly';
+
+export type HistoryCalendarInvalidDate = 'skip' | 'roll-forward';
+
+export interface HistoryCalendarDetails {
   title: string;
   note: string;
   color: string | null;
   start: HistoryCalendarDate;
-  end: HistoryCalendarDate | null;
+  end: HistoryCalendarDate;
   allDay: boolean;
-  startTime: string | null;
-  endTime: string | null;
-  recurrence: string | null;
+  startTime: string;
+  endTime: string;
+}
+
+export interface HistoryCalendarRecurrence {
+  frequency: HistoryCalendarFrequency;
+  interval: number;
+  invalidDate: HistoryCalendarInvalidDate;
+  until: HistoryCalendarDate | null;
+}
+
+export interface HistoryCalendarException {
+  key: string;
+  replacement: HistoryCalendarDetails | null;
+}
+
+export interface HistoryCalendarEvent extends HistoryCalendarDetails {
+  id: string;
+  recurrence: HistoryCalendarRecurrence;
+  exceptions: HistoryCalendarException[];
+  raw?: Record<string, unknown>;
+}
+
+export interface HistoryCalendarHoliday {
+  id: string;
+  title: string;
+  note: string;
+  color: string | null;
+  kind: 'fixed' | 'lunar';
+  month: number;
+  day: number;
+  repeatLeap: boolean;
+  invalidDate: HistoryCalendarInvalidDate;
+  raw?: Record<string, unknown>;
 }
 
 export interface HistoryCalendarLeap {
-  kind: string;
-  interval: number | null;
+  kind: 'gregorian' | 'interval' | 'none';
+  interval: number;
   anchorYear: number;
   additions: Array<{ month: number; days: number }>;
-  patterns: Array<string | number>;
-  overrides: Record<string, unknown>;
+  patterns: string[];
+  overrides: Record<string, boolean>;
 }
 
 export interface HistoryCalendarLunarDate {
@@ -146,22 +186,41 @@ export interface HistoryCalendarLunarDate {
   leap: boolean;
 }
 
+export interface HistoryCalendarLunarAnchor {
+  world: HistoryCalendarDate;
+  lunar: HistoryCalendarLunarDate;
+}
+
 export interface HistoryCalendarLunar {
-  anchorWorld: HistoryCalendarDate | null;
-  anchorLunar: HistoryCalendarLunarDate | null;
+  anchor: HistoryCalendarLunarAnchor | null;
   cyclic: boolean;
 }
 
 export interface HistoryCalendar {
+  schemaVersion: number;
+  id: string;
   name: string;
   months: HistoryCalendarMonth[];
   weekdays: string[];
   weekdayOffset: number;
   leap: HistoryCalendarLeap;
-  lunar: HistoryCalendarLunar | null;
+  lunar: HistoryCalendarLunar;
   events: HistoryCalendarEvent[];
-  holidays: HistoryCalendarEvent[];
+  holidays: HistoryCalendarHoliday[];
   raw: Record<string, unknown>;
+}
+
+export interface HistoryCalendarOccurrence extends HistoryCalendarDetails {
+  id: string;
+  key: string;
+  source: 'event' | 'fixed-holiday' | 'lunar-holiday';
+}
+
+export interface HistoryCalendarLabels {
+  lunar: string;
+  lunarFull: string;
+  solarTerm: string;
+  festival: string;
 }
 
 export interface CreateSectionEntryResult {

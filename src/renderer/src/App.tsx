@@ -798,6 +798,8 @@ export default function App() {
         <HistoryCalendarView
           tab={activeTab}
           onOpenFile={(path) => void ws.openFile(path)}
+          onSaveCalendar={ws.saveCalendarFile}
+          onToast={ws.pushToast}
         />
       );
     }
