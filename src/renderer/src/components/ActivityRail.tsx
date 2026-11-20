@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -14,6 +15,9 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { SectionPreset, WorldInfo } from '@shared/types';
 import type { Panel } from '../state/types';
+
+const EXPAND_MS = 200;
+const FADE_MS = 120;
 
 const PRESET_ICONS: Record<SectionPreset, LucideIcon> = {
   basic: BookOpen,
@@ -62,6 +66,46 @@ export function ActivityRail({
   onOpenGit,
   onOpenSettings
 }: Props) {
+  const [visualWide, setVisualWide] = useState(wide);
+  const [contentWide, setContentWide] = useState(wide);
+  const [leaving, setLeaving] = useState(false);
+  const contentWideRef = useRef(wide);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (wide) {
+      setLeaving(false);
+      setVisualWide(true);
+      if (!contentWideRef.current) {
+        timerRef.current = window.setTimeout(() => {
+          contentWideRef.current = true;
+          setContentWide(true);
+        }, EXPAND_MS);
+      }
+    } else if (contentWideRef.current) {
+      setLeaving(true);
+      timerRef.current = window.setTimeout(() => {
+        contentWideRef.current = false;
+        setContentWide(false);
+        setLeaving(false);
+        setVisualWide(false);
+      }, FADE_MS);
+    } else {
+      setLeaving(false);
+      setVisualWide(false);
+    }
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [wide]);
+
   const navItems = [
     { id: 'search' as const, label: '搜索', icon: Search, onClick: onOpenSearch },
     { id: 'git' as const, label: 'Git', icon: GitBranch, onClick: onOpenGit },
@@ -69,12 +113,14 @@ export function ActivityRail({
   ];
 
   return (
-    <nav className={`rail ${wide ? 'wide' : 'narrow'}`} aria-label="主导航">
-      {wide ? (
+    <nav
+      className={`rail ${visualWide ? 'wide' : 'narrow'}${leaving ? ' text-leaving' : ''}`}
+      aria-label="主导航"
+    >
+      {contentWide ? (
         <>
           <div className="rail-heading">
             <div>
-              <div className="rail-eyebrow">世界</div>
               <div className="rail-world-title" title={world.title}>
                 {world.title}
               </div>
@@ -88,7 +134,6 @@ export function ActivityRail({
               <PanelLeftClose size={16} />
             </button>
           </div>
-          <div className="rail-label">板块</div>
           <div className="rail-sections">
             {world.sections.map((section) => {
               const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
@@ -97,12 +142,14 @@ export function ActivityRail({
                 <button
                   key={section.id}
                   type="button"
-                  className={`rail-row ${active ? 'active' : ''} ${section.implemented ? '' : 'muted'}`}
+                  className={`rail-row ${active ? 'active' : ''} ${
+                    section.implemented ? '' : 'muted'
+                  }`}
                   onClick={() => onSelectSection(section.id)}
                   title={section.implemented ? section.title : '这个板块还没有实现'}
                 >
                   <span className="rail-row-icon">
-                    <Icon size={17} />
+                    <Icon size={19} />
                   </span>
                   <span className="rail-row-main">
                     <span className="rail-row-title">{section.title}</span>
@@ -111,13 +158,11 @@ export function ActivityRail({
                       {!section.implemented && ' · 待实现'}
                     </span>
                   </span>
-                  {active && <span className="rail-active-dot" />}
                 </button>
               );
             })}
           </div>
           <div className="rail-spacer" />
-          <div className="rail-label">工具</div>
           <div className="rail-sections">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -130,20 +175,17 @@ export function ActivityRail({
                   onClick={item.onClick}
                 >
                   <span className="rail-row-icon">
-                    <Icon size={16} />
+                    <Icon size={20} />
                   </span>
                   <span className="rail-row-main">
                     <span className="rail-row-title">{item.label}</span>
+                    {item.id === 'git' && changeCount > 0 && (
+                      <span className="rail-badge">{changeCount}</span>
+                    )}
                   </span>
-                  {item.id === 'git' && changeCount > 0 && (
-                    <span className="rail-badge">{changeCount}</span>
-                  )}
                 </button>
               );
             })}
-          </div>
-          <div className="rail-footer">
-            <span className="rail-footer-text">本地世界 · Git 工作区</span>
           </div>
         </>
       ) : (
@@ -165,7 +207,9 @@ export function ActivityRail({
                 <button
                   key={section.id}
                   type="button"
-                  className={`rail-icon ${active ? 'active' : ''} ${section.implemented ? '' : 'muted'}`}
+                  className={`rail-icon ${active ? 'active' : ''} ${
+                    section.implemented ? '' : 'muted'
+                  }`}
                   title={section.title}
                   onClick={() => onSelectSection(section.id)}
                 >
@@ -186,7 +230,7 @@ export function ActivityRail({
                   title={item.label}
                   onClick={item.onClick}
                 >
-                  <Icon size={18} />
+                  <Icon size={20} />
                   {item.id === 'git' && changeCount > 0 && <span className="rail-dot" />}
                 </button>
               );
