@@ -2111,6 +2111,7 @@ a {
   display: grid;
   place-items: center;
   padding: 0;
+  border: 1px solid var(--border);
   border-radius: 5px;
   color: var(--text-secondary);
   font-size: 14.5px;
@@ -2120,6 +2121,7 @@ a {
 }
 
 .calendar-cell.selected .calendar-day-number {
+  border-color: var(--accent);
   background: var(--accent);
   color: #fff;
 }
