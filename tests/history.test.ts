@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  calendarDayLabels,
   calendarEventsForMonth,
   daysInMonth,
   eventDurationYears,
@@ -215,6 +216,49 @@ describe('history calendar', () => {
     expect(calendarEventsForMonth(calendar, 8, 2)).toHaveLength(1);
     expect(calendarEventsForMonth(calendar, 8, 1)).toHaveLength(0);
     expect(calendarEventsForMonth(calendar, 2, 2)).toHaveLength(0);
+  });
+
+  it('labels lunar dates, solar terms and holidays', () => {
+    const parsed = parseHistoryCalendar(
+      JSON.stringify({
+        name: '农历测试',
+        calendar: {
+          months: Array.from({ length: 12 }, (_, index) => ({
+            name: `${index + 1}月`,
+            days: 30
+          })),
+          weekdays: ['一', '二', '三', '四', '五', '六', '日'],
+          weekdayOffset: 0,
+          leap: { kind: 'none' }
+        },
+        lunar: {
+          anchor: {
+            world: { year: '81', month: 9, day: 27 },
+            lunar: { year: 2027, month: 8, day: 15, leap: false }
+          },
+          cyclic: true
+        },
+        holidays: [
+          {
+            title: '测试节',
+            start: { year: '81', month: 9, day: 1 },
+            end: { year: '81', month: 9, day: 1 }
+          }
+        ]
+      })
+    ).calendar;
+    if (!parsed) {
+      throw new Error('lunar calendar was not parsed');
+    }
+    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 27 }).lunar).toBe(
+      '八月十五'
+    );
+    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 23 }).festival).toBe(
+      '秋分'
+    );
+    expect(calendarDayLabels(parsed, { year: 81, month: 9, day: 1 }).festival).toBe(
+      '测试节'
+    );
   });
 
   it('formats signed years and dates', () => {

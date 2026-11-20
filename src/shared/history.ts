@@ -339,6 +339,7 @@ export function parseHistoryEventDocument(
     parentTitle: resolvedParent && resolvedParent !== title ? resolvedParent : null,
     color: validColor(data?.color),
     id: asString(data?.id),
+    large: data?.large === true || data?.large === 'true',
     childCount: 0,
     error: frontmatter.error,
     warnings
@@ -373,6 +374,11 @@ export function resolveHistoryEventParents(events: HistoryEvent[]): void {
       const candidate = byId.get(event.parentId) ?? null;
       if (candidate && candidate !== event) {
         parent = candidate;
+      }
+      if (!parent) {
+        const candidates = byTitle.get(normalizeTitle(event.parentId)) ?? [];
+        parent =
+          candidates.find((item) => item !== event && item.era === event.era) ?? null;
       }
     }
     if (!parent) {
@@ -730,12 +736,49 @@ export function parseHistoryCalendar(text: string): CalendarParseResult {
     patterns,
     overrides
   };
+  const rawLunar =
+    root.lunar && typeof root.lunar === 'object' && !Array.isArray(root.lunar)
+      ? (root.lunar as Record<string, unknown>)
+      : null;
+  let lunar: HistoryCalendar['lunar'] = null;
+  if (rawLunar) {
+    const anchor =
+      rawLunar.anchor && typeof rawLunar.anchor === 'object' && !Array.isArray(rawLunar.anchor)
+        ? (rawLunar.anchor as Record<string, unknown>)
+        : null;
+    const anchorWorld = parseCalendarDate(anchor?.world);
+    const rawAnchorLunar =
+      anchor?.lunar && typeof anchor.lunar === 'object' && !Array.isArray(anchor.lunar)
+        ? (anchor.lunar as Record<string, unknown>)
+        : null;
+    const anchorYear = parseYearValue(rawAnchorLunar?.year);
+    const anchorMonth = asNumber(rawAnchorLunar?.month);
+    const anchorDay = asNumber(rawAnchorLunar?.day);
+    if (
+      anchorWorld &&
+      anchorYear !== null &&
+      anchorMonth !== null &&
+      anchorDay !== null
+    ) {
+      lunar = {
+        anchorWorld,
+        anchorLunar: {
+          year: anchorYear,
+          month: Math.trunc(anchorMonth),
+          day: Math.trunc(anchorDay),
+          leap: rawAnchorLunar?.leap === true
+        },
+        cyclic: rawLunar.cyclic === true
+      };
+    }
+  }
   const calendar: HistoryCalendar = {
     name: asString(root.name) ?? '未命名历法',
     months,
     weekdays: weekdays.length > 0 ? weekdays : ['一', '二', '三', '四', '五', '六', '日'],
     weekdayOffset: asNumber(calendarPart.weekdayOffset) ?? 0,
     leap,
+    lunar,
     events: parseCalendarEvents(root.events),
     holidays: parseCalendarEvents(root.holidays),
     raw: root
@@ -887,6 +930,149 @@ export function calendarEventsForDay(
   return calendarEventsForMonth(calendar, year, month).filter(
     (event) => event.start.day === day
   );
+}
+
+const LUNAR_MONTH_LENGTHS = [30, 29, 30, 29, 30, 29, 30, 30, 29, 30, 29, 30];
+const LUNAR_MONTH_NAMES = [
+  '正',
+  '二',
+  '三',
+  '四',
+  '五',
+  '六',
+  '七',
+  '八',
+  '九',
+  '十',
+  '冬',
+  '腊'
+];
+const LUNAR_DAY_NAMES = [
+  '初一',
+  '初二',
+  '初三',
+  '初四',
+  '初五',
+  '初六',
+  '初七',
+  '初八',
+  '初九',
+  '初十',
+  '十一',
+  '十二',
+  '十三',
+  '十四',
+  '十五',
+  '十六',
+  '十七',
+  '十八',
+  '十九',
+  '二十',
+  '廿一',
+  '廿二',
+  '廿三',
+  '廿四',
+  '廿五',
+  '廿六',
+  '廿七',
+  '廿八',
+  '廿九',
+  '三十'
+];
+
+function absoluteDay(calendar: HistoryCalendar, date: HistoryCalendarDate): number {
+  return daysBeforeYear(calendar, date.year) + dayOfYear(calendar, date) - 1;
+}
+
+function lunarCycleIndex(month: number, day: number): number {
+  let total = 0;
+  for (let index = 0; index < month - 1; index += 1) {
+    total += LUNAR_MONTH_LENGTHS[index] ?? 30;
+  }
+  return total + day - 1;
+}
+
+export function lunarDateLabel(
+  calendar: HistoryCalendar,
+  date: HistoryCalendarDate
+): string {
+  const lunar = calendar.lunar;
+  if (!lunar?.anchorWorld || !lunar.anchorLunar) {
+    return '';
+  }
+  const delta = absoluteDay(calendar, date) - absoluteDay(calendar, lunar.anchorWorld);
+  const cycle = LUNAR_MONTH_LENGTHS.reduce((sum, value) => sum + value, 0);
+  const start = lunarCycleIndex(lunar.anchorLunar.month, lunar.anchorLunar.day);
+  const index = ((start + delta) % cycle + cycle) % cycle;
+  let remaining = index;
+  let month = 1;
+  for (let position = 0; position < LUNAR_MONTH_LENGTHS.length; position += 1) {
+    const length = LUNAR_MONTH_LENGTHS[position] ?? 30;
+    if (remaining < length) {
+      month = position + 1;
+      break;
+    }
+    remaining -= length;
+    month = position + 2;
+  }
+  if (month > 12) {
+    month = 12;
+  }
+  const day = remaining + 1;
+  const monthName = LUNAR_MONTH_NAMES[month - 1] ?? `${month}`;
+  const dayName = LUNAR_DAY_NAMES[day - 1] ?? `${day}`;
+  return `${monthName}月${dayName}`;
+}
+
+const SOLAR_TERMS: Record<string, string> = {
+  '1-5': '小寒',
+  '1-20': '大寒',
+  '2-4': '立春',
+  '2-19': '雨水',
+  '3-5': '惊蛰',
+  '3-20': '春分',
+  '4-5': '清明',
+  '4-20': '谷雨',
+  '5-5': '立夏',
+  '5-21': '小满',
+  '6-5': '芒种',
+  '6-21': '夏至',
+  '7-7': '小暑',
+  '7-23': '大暑',
+  '8-7': '立秋',
+  '8-23': '处暑',
+  '9-7': '白露',
+  '9-23': '秋分',
+  '10-8': '寒露',
+  '10-23': '霜降',
+  '11-7': '立冬',
+  '11-22': '小雪',
+  '12-7': '大雪',
+  '12-22': '冬至'
+};
+
+export function solarTermForDay(month: number, day: number): string {
+  return SOLAR_TERMS[`${month}-${day}`] ?? '';
+}
+
+export function calendarDayLabels(
+  calendar: HistoryCalendar,
+  date: HistoryCalendarDate
+): { lunar: string; festival: string } {
+  const lunar = lunarDateLabel(calendar, date);
+  const holidays = calendar.holidays.filter((event) => {
+    if (event.start.day !== date.day) {
+      return false;
+    }
+    if (event.recurrence === 'yearly') {
+      return event.start.month === date.month && date.year >= event.start.year;
+    }
+    return event.start.year === date.year && event.start.month === date.month;
+  });
+  const festival =
+    holidays.map((event) => event.title).join(' · ') ||
+    solarTermForDay(date.month, date.day);
+  return { lunar, festival };
 }
 
 export function defaultHistoryCalendar(id: string, name = '世界历'): string {

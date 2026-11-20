@@ -62,6 +62,7 @@ interface CreateForm {
   year: string;
   month: string;
   day: string;
+  large: boolean;
 }
 
 interface Props {
@@ -154,6 +155,7 @@ interface HistoryEventRowProps {
   onOpen: (event: HistoryEvent) => void;
   onSelect: (path: string) => void;
   onMenu: (event: React.MouseEvent, item: HistoryEvent) => void;
+  onCreateChild: (event: HistoryEvent) => void;
 }
 
 function HistoryEventRow({
@@ -164,39 +166,55 @@ function HistoryEventRow({
   childrenByParent,
   onOpen,
   onSelect,
-  onMenu
+  onMenu,
+  onCreateChild
 }: HistoryEventRowProps) {
   const children = depth < 3 ? childrenByParent.get(event.path) ?? [] : [];
-  const folded = children.length > 0 || event.childCount > 0;
+  const folded = event.large || children.length > 0 || event.childCount > 0;
   return (
     <div className="history-row-group">
-      <button
-        type="button"
-        className={`history-card-row${activePath === event.path ? ' active' : ''}${
-          selectedPath === event.path ? ' selected' : ''
-        }`}
-        onClick={(mouseEvent) => {
-          mouseEvent.stopPropagation();
-          onSelect(event.path);
-        }}
-        onDoubleClick={(mouseEvent) => {
-          mouseEvent.stopPropagation();
-          onOpen(event);
-        }}
-        onContextMenu={(mouseEvent) => {
-          mouseEvent.stopPropagation();
-          onMenu(mouseEvent, event);
-        }}
-        title={event.path}
-      >
-        <span className="history-card-row-main">
-          <span className="history-card-row-title">{event.title}</span>
-          <span className="history-card-row-meta">
-            {event.start ? formatHistoryRange(event) : '时间未知'}
+      <div className="history-row-line">
+        <button
+          type="button"
+          className={`history-card-row${activePath === event.path ? ' active' : ''}${
+            selectedPath === event.path ? ' selected' : ''
+          }`}
+          onClick={(mouseEvent) => {
+            mouseEvent.stopPropagation();
+            onSelect(event.path);
+          }}
+          onDoubleClick={(mouseEvent) => {
+            mouseEvent.stopPropagation();
+            onOpen(event);
+          }}
+          onContextMenu={(mouseEvent) => {
+            mouseEvent.stopPropagation();
+            onMenu(mouseEvent, event);
+          }}
+          title={event.path}
+        >
+          <span className="history-card-row-main">
+            <span className="history-card-row-title">{event.title}</span>
+            <span className="history-card-row-meta">
+              {event.start ? formatHistoryRange(event) : '时间未知'}
+            </span>
           </span>
-        </span>
-        {folded && <Layers size={11} className="history-card-row-icon" />}
-      </button>
+          {folded && <Layers size={11} className="history-card-row-icon" />}
+        </button>
+        {folded && (
+          <button
+            type="button"
+            className="history-card-row-add"
+            title="新建子事件"
+            onClick={(mouseEvent) => {
+              mouseEvent.stopPropagation();
+              onCreateChild(event);
+            }}
+          >
+            <Plus size={11} />
+          </button>
+        )}
+      </div>
       {children.length > 0 && (
         <div className="history-card-children">
           {children.map((child) => (
@@ -210,6 +228,7 @@ function HistoryEventRow({
               onOpen={onOpen}
               onSelect={onSelect}
               onMenu={onMenu}
+              onCreateChild={onCreateChild}
             />
           ))}
         </div>
@@ -231,6 +250,7 @@ interface TimelineEntryProps {
   onOpen: (event: HistoryEvent) => void;
   onSelect: (path: string) => void;
   onMenu: (event: React.MouseEvent, item: HistoryEvent) => void;
+  onCreateChild: (event: HistoryEvent) => void;
 }
 
 function TimelineEntry({
@@ -245,11 +265,16 @@ function TimelineEntry({
   onTogglePin,
   onOpen,
   onSelect,
-  onMenu
+  onMenu,
+  onCreateChild
 }: TimelineEntryProps) {
   const single = item.cluster ? null : item.events[0] ?? null;
   const children = single ? childrenByParent.get(single.path) ?? [] : [];
-  const folded = item.cluster || children.length > 0 || (single?.childCount ?? 0) > 0;
+  const folded =
+    item.cluster ||
+    children.length > 0 ||
+    (single?.childCount ?? 0) > 0 ||
+    single?.large === true;
   const showCard = pinned || hovered;
   const active =
     item.events.some((event) => event.path === activePath) ||
@@ -322,7 +347,7 @@ function TimelineEntry({
                 {folded && (
                   <span className="history-card-fold">
                     <Layers size={11} />
-                    {children.length || single.childCount}
+                    {children.length || single.childCount || ''}
                   </span>
                 )}
                 {(single.error || single.warnings.length > 0) && (
@@ -362,24 +387,42 @@ function TimelineEntry({
                   )}
                 </div>
               )}
-              {children.length > 0 && (
-                <div className="history-card-rows">
-                  <div className="history-card-rows-label">子事件</div>
-                  {children.map((child) => (
-                    <HistoryEventRow
-                      key={child.path}
-                      event={child}
-                      depth={1}
-                      activePath={activePath}
-                      selectedPath={selectedPath}
-                      childrenByParent={childrenByParent}
-                      onOpen={onOpen}
-                      onSelect={onSelect}
-                      onMenu={onMenu}
-                    />
-                  ))}
-                </div>
-              )}
+              {single &&
+                (single.large || children.length > 0 || single.childCount > 0) && (
+                  <div className="history-card-rows">
+                    <div className="history-card-rows-head">
+                      <span className="history-card-rows-label">子事件</span>
+                      <button
+                        type="button"
+                        className="history-card-add"
+                        title="新建子事件"
+                        onClick={(mouseEvent) => {
+                          mouseEvent.stopPropagation();
+                          onCreateChild(single);
+                        }}
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+                    {children.length === 0 && (
+                      <div className="history-card-empty">还没有子事件</div>
+                    )}
+                    {children.map((child) => (
+                      <HistoryEventRow
+                        key={child.path}
+                        event={child}
+                        depth={1}
+                        activePath={activePath}
+                        selectedPath={selectedPath}
+                        childrenByParent={childrenByParent}
+                        onOpen={onOpen}
+                        onSelect={onSelect}
+                        onMenu={onMenu}
+                        onCreateChild={onCreateChild}
+                      />
+                    ))}
+                  </div>
+                )}
             </>
           ) : (
             <>
@@ -399,6 +442,7 @@ function TimelineEntry({
                     onOpen={onOpen}
                     onSelect={onSelect}
                     onMenu={onMenu}
+                    onCreateChild={onCreateChild}
                   />
                 ))}
               </div>
@@ -428,12 +472,14 @@ export function HistoryExplorer({
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterForm, setFilterForm] = useState<FilterForm>(emptyFilterForm);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerParent, setComposerParent] = useState<HistoryEvent | null>(null);
   const [form, setForm] = useState<CreateForm>({
     title: '',
     era: 'after',
     year: '0',
     month: '',
-    day: ''
+    day: '',
+    large: false
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -956,33 +1002,6 @@ export function HistoryExplorer({
     setYearJump(String(year));
   };
 
-  const fitAll = () => {
-    const span = Math.max(1, yearBounds.max - yearBounds.min);
-    const element = timelineRef.current;
-    const height = element?.clientHeight ?? viewportHeight;
-    if (height !== viewportHeight) {
-      setViewportHeight(height);
-    }
-    const years = timelineLayout.years;
-    const contentFor = (value: number) => {
-      let total = TOP_PAD + BOTTOM_PAD;
-      for (let index = 0; index < years.length - 1; index += 1) {
-        const current = years[index] ?? 0;
-        const next = years[index + 1] ?? current;
-        total += Math.max((next - current) * value, EVENT_GAP);
-      }
-      return total;
-    };
-    let next = clamp((height - TOP_PAD - BOTTOM_PAD) / span, MIN_SCALE, MAX_SCALE);
-    let guard = 0;
-    while (next > MIN_SCALE && contentFor(next) > height && guard < 60) {
-      next = Math.max(MIN_SCALE, next * 0.86);
-      guard += 1;
-    }
-    pendingScrollRef.current = { type: 'top' };
-    setScale(next);
-  };
-
   const clearFilters = () => {
     setFilterForm(emptyFilterForm());
     setQuery('');
@@ -1005,16 +1024,24 @@ export function HistoryExplorer({
     setFormError(null);
   };
 
+  const openChildComposer = (parent: HistoryEvent) => {
+    setComposerParent(parent);
+    setComposerOpen(true);
+    setFormError(null);
+    setForm((prev) => ({ ...prev, era: parent.era }));
+  };
+
   const submitEvent = async () => {
     if (submitting) {
       return;
     }
     const title = form.title.trim();
+    const era = composerParent?.era ?? form.era;
     if (!title) {
       setFormError('事件标题不能为空');
       return;
     }
-    if (form.era !== 'unknown') {
+    if (era !== 'unknown') {
       const parsedYear = Number(form.year);
       if (!Number.isFinite(parsedYear)) {
         setFormError('年份必须是数字');
@@ -1029,11 +1056,11 @@ export function HistoryExplorer({
     const monthValue = parseOptionalNumber(form.month);
     const dayValue = parseOptionalNumber(form.day);
     const start =
-      form.era === 'unknown' || yearValue === null
+      era === 'unknown' || yearValue === null
         ? null
         : {
             year:
-              form.era === 'before'
+              era === 'before'
                 ? -Math.abs(Math.trunc(yearValue))
                 : Math.trunc(yearValue),
             month: monthValue === null ? null : Math.trunc(monthValue),
@@ -1045,11 +1072,17 @@ export function HistoryExplorer({
       await onCreateEvent({
         sectionId: section.id,
         title,
-        era: form.era,
-        start
+        era,
+        start,
+        large: form.large,
+        parentId: composerParent
+          ? composerParent.id ?? composerParent.title
+          : null,
+        parentPath: composerParent?.path ?? null
       });
       setComposerOpen(false);
-      setForm({ title: '', era: 'after', year: '0', month: '', day: '' });
+      setComposerParent(null);
+      setForm({ title: '', era: 'after', year: '0', month: '', day: '', large: false });
     } catch (submitError) {
       setFormError(
         submitError instanceof Error ? submitError.message : String(submitError)
@@ -1123,6 +1156,7 @@ export function HistoryExplorer({
   };
 
   const sliderValue = sliderFromScale(scale);
+  const composerEra = composerParent?.era ?? form.era;
   const hasEvents = allEvents.length > 0;
   const hasLists = futureEvents.length > 0 || unknownEvents.length > 0;
   const showNoMatch = hasEvents && filtered.length === 0;
@@ -1141,7 +1175,13 @@ export function HistoryExplorer({
             className="icon-button"
             title="新建事件"
             onClick={() => {
-              setComposerOpen((value) => !value);
+              if (composerOpen) {
+                setComposerOpen(false);
+                setComposerParent(null);
+                return;
+              }
+              setComposerParent(null);
+              setComposerOpen(true);
               setFormError(null);
             }}
           >
@@ -1205,20 +1245,30 @@ export function HistoryExplorer({
       {composerOpen && (
         <div className="history-composer">
           <div className="history-composer-head">
-            <span>新建事件</span>
+            <span>{composerParent ? '新建子事件' : '新建事件'}</span>
             <button
               type="button"
               className="icon-button tiny"
               title="关闭"
-              onClick={() => setComposerOpen(false)}
+              onClick={() => {
+                setComposerOpen(false);
+                setComposerParent(null);
+              }}
             >
               <X size={12} />
             </button>
           </div>
+          {composerParent && (
+            <div className="history-composer-parent" title={composerParent.path}>
+              父事件: {composerParent.title}
+            </div>
+          )}
           <input
             className="input history-composer-title"
             value={form.title}
-            placeholder="事件标题, 例如 沉渊战争"
+            placeholder={
+              composerParent ? '子事件标题' : '事件标题, 例如 沉渊战争'
+            }
             onChange={(event) => updateForm('title', event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
@@ -1227,23 +1277,29 @@ export function HistoryExplorer({
             }}
           />
           <div className="history-composer-row">
-            <select
-              className="input history-composer-era"
-              value={form.era}
-              onChange={(event) => updateForm('era', event.target.value as HistoryEra)}
-            >
-              {HISTORY_ERAS.map((era) => (
-                <option key={era} value={era}>
-                  {eraLabel(era)}
-                </option>
-              ))}
-            </select>
+            {composerParent ? (
+              <span className="history-composer-era history-composer-era-fixed">
+                {eraLabel(composerEra)}
+              </span>
+            ) : (
+              <select
+                className="input history-composer-era"
+                value={form.era}
+                onChange={(event) => updateForm('era', event.target.value as HistoryEra)}
+              >
+                {HISTORY_ERAS.map((era) => (
+                  <option key={era} value={era}>
+                    {eraLabel(era)}
+                  </option>
+                ))}
+              </select>
+            )}
             <input
               className="input history-composer-number"
               value={form.year}
               inputMode="numeric"
               placeholder="年份"
-              disabled={form.era === 'unknown'}
+              disabled={composerEra === 'unknown'}
               onChange={(event) => updateForm('year', event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -1258,7 +1314,7 @@ export function HistoryExplorer({
               value={form.month}
               inputMode="numeric"
               placeholder="月"
-              disabled={form.era === 'unknown'}
+              disabled={composerEra === 'unknown'}
               onChange={(event) => updateForm('month', event.target.value)}
             />
             <input
@@ -1266,12 +1322,21 @@ export function HistoryExplorer({
               value={form.day}
               inputMode="numeric"
               placeholder="日"
-              disabled={form.era === 'unknown'}
+              disabled={composerEra === 'unknown'}
               onChange={(event) => updateForm('day', event.target.value)}
             />
             <span className="history-composer-hint">月日可留空</span>
           </div>
-          {form.era === 'before' && (
+          <label className="history-composer-large">
+            <input
+              type="checkbox"
+              checked={form.large}
+              onChange={(event) => updateForm('large', event.target.checked)}
+            />
+            <span>大型事件</span>
+            <span className="history-composer-hint">可以包含子事件</span>
+          </label>
+          {composerEra === 'before' && (
             <div className="history-composer-hint">元年前填正数年份, 会自动记为负数</div>
           )}
           {formError && <div className="inline-error">{formError}</div>}
@@ -1279,7 +1344,10 @@ export function HistoryExplorer({
             <button
               type="button"
               className="button small"
-              onClick={() => setComposerOpen(false)}
+              onClick={() => {
+                setComposerOpen(false);
+                setComposerParent(null);
+              }}
               disabled={submitting}
             >
               取消
@@ -1290,7 +1358,7 @@ export function HistoryExplorer({
               onClick={() => void submitEvent()}
               disabled={submitting}
             >
-              创建事件
+              {composerParent ? '创建子事件' : '创建事件'}
             </button>
           </div>
         </div>
@@ -1525,12 +1593,17 @@ export function HistoryExplorer({
           <button type="button" className="button small" onClick={() => jumpToYear(0)}>
             元年
           </button>
-          <button type="button" className="button small" onClick={fitAll}>
-            适配全部
-          </button>
         </div>
         <div className="history-zoom">
-          <ZoomOut size={12} />
+          <button
+            type="button"
+            className="history-zoom-button"
+            title="缩小时间轴"
+            onClick={() => applyScale(scale / 1.25)}
+            disabled={scale <= MIN_SCALE}
+          >
+            <ZoomOut size={12} />
+          </button>
           <input
             type="range"
             min={0}
@@ -1540,7 +1613,15 @@ export function HistoryExplorer({
             aria-label="时间线缩放"
             onChange={(event) => applyScale(scaleFromSlider(Number(event.target.value)))}
           />
-          <ZoomIn size={12} />
+          <button
+            type="button"
+            className="history-zoom-button"
+            title="放大时间轴"
+            onClick={() => applyScale(scale * 1.25)}
+            disabled={scale >= MAX_SCALE}
+          >
+            <ZoomIn size={12} />
+          </button>
         </div>
       </div>
 
@@ -1666,6 +1747,7 @@ export function HistoryExplorer({
                     onOpen={onOpenEvent}
                     onSelect={onSelectPath}
                     onMenu={onEventMenu}
+                    onCreateChild={openChildComposer}
                   />
                 </Fragment>
               );

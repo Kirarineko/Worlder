@@ -236,6 +236,37 @@ describe('WorldService', () => {
     const added = updated.events.find((event) => event.title === '新事件');
     expect(added?.start).toMatchObject({ year: 5, month: 2, day: 3 });
     expect((await service.info()).sections.find((item) => item.preset === 'history')?.entryCount).toBe(5);
+
+    const largeCreated = await service.createHistoryEvent({
+      sectionId: 'sec_history',
+      title: '大型事件',
+      era: 'after',
+      start: { year: 8, month: null, day: null },
+      large: true
+    });
+    const largeText = await readFile(
+      join(root, 'history', '元年后', '大型事件', '总览.md'),
+      'utf8'
+    );
+    expect(largeText).toContain('large: true');
+    const largeSnapshot = await service.listHistoryEvents('sec_history');
+    const largeEvent = largeSnapshot.events.find((event) => event.title === '大型事件');
+    expect(largeEvent?.large).toBe(true);
+
+    const childCreated = await service.createHistoryEvent({
+      sectionId: 'sec_history',
+      title: '子事件',
+      era: 'after',
+      start: { year: 9, month: null, day: null },
+      parentPath: largeCreated.path,
+      parentId: largeEvent?.id ?? largeEvent?.title ?? null
+    });
+    expect(childCreated.path).toBe('history/元年后/大型事件/子事件/总览.md');
+    const withChild = await service.listHistoryEvents('sec_history');
+    const parent = withChild.events.find((event) => event.title === '大型事件');
+    const childEvent = withChild.events.find((event) => event.title === '子事件');
+    expect(parent?.childCount).toBe(1);
+    expect(childEvent?.parentPath).toBe(largeCreated.path);
   });
 
   it('keeps an existing calendar file when opening an older world', async () => {

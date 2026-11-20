@@ -215,7 +215,16 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       sectionId: requireString(value.sectionId, 'sectionId'),
       title: requireString(value.title, 'title'),
       era: eraValue as HistoryEra,
-      start
+      start,
+      large: value.large === true,
+      parentId:
+        typeof value.parentId === 'string' && value.parentId.trim()
+          ? value.parentId
+          : null,
+      parentPath:
+        typeof value.parentPath === 'string' && value.parentPath.trim()
+          ? value.parentPath
+          : null
     };
     return workspace.world.createHistoryEvent(event);
   });

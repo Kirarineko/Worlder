@@ -79,6 +79,7 @@ export interface HistoryEvent {
   parentTitle: string | null;
   color: string | null;
   id: string | null;
+  large: boolean;
   childCount: number;
   error: string | null;
   warnings: string[];
@@ -97,6 +98,9 @@ export interface CreateHistoryEventInput {
   title: string;
   era: HistoryEra;
   start: HistoryDate | null;
+  large?: boolean;
+  parentId?: string | null;
+  parentPath?: string | null;
 }
 
 export interface CreateHistoryEventResult {
@@ -135,12 +139,26 @@ export interface HistoryCalendarLeap {
   overrides: Record<string, unknown>;
 }
 
+export interface HistoryCalendarLunarDate {
+  year: number;
+  month: number;
+  day: number;
+  leap: boolean;
+}
+
+export interface HistoryCalendarLunar {
+  anchorWorld: HistoryCalendarDate | null;
+  anchorLunar: HistoryCalendarLunarDate | null;
+  cyclic: boolean;
+}
+
 export interface HistoryCalendar {
   name: string;
   months: HistoryCalendarMonth[];
   weekdays: string[];
   weekdayOffset: number;
   leap: HistoryCalendarLeap;
+  lunar: HistoryCalendarLunar | null;
   events: HistoryCalendarEvent[];
   holidays: HistoryCalendarEvent[];
   raw: Record<string, unknown>;

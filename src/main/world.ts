@@ -177,7 +177,9 @@ function sectionTemplate(preset: 'character' | 'city', name: string): string {
 function historyEventTemplate(
   title: string,
   era: HistoryEra,
-  start: CreateHistoryEventInput['start']
+  start: CreateHistoryEventInput['start'],
+  large: boolean,
+  parentId: string | null
 ): string {
   const date =
     era === 'unknown' || !start
@@ -187,7 +189,7 @@ function historyEventTemplate(
           ...(start.month ? { month: start.month } : {}),
           ...(start.day ? { day: start.day } : {})
         };
-  const data = {
+  const data: Record<string, unknown> = {
     id: createEntryId(),
     type: 'history-event',
     title,
@@ -197,9 +199,12 @@ function historyEventTemplate(
     countries: [],
     location: '',
     summary: '',
-    parentId: null,
+    parentId,
     color: ''
   };
+  if (large) {
+    data.large = true;
+  }
   const yaml = stringify(data).trimEnd();
   return `---\n${yaml}\n---\n\n# ${title}\n\n在这里写下事件的经过、影响和相关人物。\n`;
 }
@@ -1037,6 +1042,7 @@ export class WorldService {
       throw new AppError('ERA_INVALID', '无效的历史纪元');
     }
     const era = input.era;
+    const large = input.large === true;
     let start = input.start;
     if (era === 'unknown') {
       start = null;
@@ -1065,23 +1071,45 @@ export class WorldService {
       };
     }
 
-    const targetRel = `${section.path}/${eraDirName(era)}/${title}`;
+    let targetDirRel = `${section.path}/${eraDirName(era)}`;
+    let targetRel = `${targetDirRel}/${title}`;
+    let parentId = input.parentId?.trim() || null;
+    if (input.parentPath) {
+      const parentRel = normalizeWorldPath(input.parentPath);
+      this.sectionByPath(parentRel);
+      const parentFile = await this.readFile(parentRel);
+      if (parentFile.kind !== 'text') {
+        throw new AppError('PARENT_INVALID', '父事件不是可读取的文档');
+      }
+      const parentDirRel = dirnameWorldPath(parentRel);
+      targetDirRel = parentDirRel;
+      targetRel = `${parentDirRel}/${title}`;
+      if (!parentId) {
+        const parentFrontmatter = parseFrontmatter(parentFile.content ?? '');
+        parentId =
+          asString(parentFrontmatter.data?.id) ??
+          asString(parentFrontmatter.data?.title) ??
+          null;
+      }
+    }
     this.sectionByPath(targetRel);
     if (!existsSync(abs)) {
       await mkdir(abs, { recursive: true });
     }
     const realSection = await realpath(abs);
     this.assertInside(this.realRoot ?? this.root, realSection);
-    const targetAbs = join(abs, eraDirName(era), title);
+    const targetDirAbs = join(this.root, ...targetDirRel.split('/'));
+    this.assertInside(realSection, targetDirAbs);
+    const targetAbs = join(targetDirAbs, title);
     if (existsSync(targetAbs)) {
       throw new AppError('ENTRY_EXISTS', '同名事件已存在');
     }
-    await mkdir(join(abs, eraDirName(era)), { recursive: true });
+    await mkdir(targetDirAbs, { recursive: true });
     await mkdir(targetAbs);
     try {
       await writeFile(
         join(targetAbs, HISTORY_OVERVIEW_FILE),
-        historyEventTemplate(title, era, start),
+        historyEventTemplate(title, era, start, large, parentId),
         { encoding: 'utf8', flag: 'wx' }
       );
     } catch (error) {

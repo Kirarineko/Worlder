@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { HistoryCalendar, HistoryCalendarEvent } from '@shared/types';
 import {
+  calendarDayLabels,
   calendarEventsForDay,
   calendarEventsForMonth,
   daysInMonth,
@@ -113,6 +114,13 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
   const dayEvents = useMemo(
     () =>
       calendar ? calendarEventsForDay(calendar, year, month, selectedDay) : [],
+    [calendar, year, month, selectedDay]
+  );
+  const selectedLabels = useMemo(
+    () =>
+      calendar
+        ? calendarDayLabels(calendar, { year, month, day: selectedDay })
+        : { lunar: '', festival: '' },
     [calendar, year, month, selectedDay]
   );
   const cellCount = Math.max(
@@ -258,6 +266,9 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
               }
               const events = eventsByDay.get(day) ?? [];
               const selected = day === selectedDay;
+              const labels = calendar
+                ? calendarDayLabels(calendar, { year, month, day })
+                : { lunar: '', festival: '' };
               return (
                 <button
                   type="button"
@@ -265,7 +276,15 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
                   key={`day-${day}`}
                   onClick={() => setSelectedDay(day)}
                 >
-                  <span className="calendar-day-number">{day}</span>
+                  <span className="calendar-day-top">
+                    <span className="calendar-day-number">{day}</span>
+                    {labels.lunar && (
+                      <span className="calendar-day-lunar">{labels.lunar}</span>
+                    )}
+                  </span>
+                  {labels.festival && (
+                    <span className="calendar-day-festival">{labels.festival}</span>
+                  )}
                   <span className="calendar-day-events">
                     {events.slice(0, 2).map((event, eventIndex) => (
                       <span
@@ -293,6 +312,16 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
             <div className="calendar-day-head">
               <span>
                 {formatHistoryYear(year)} {monthLabel} {selectedDay} 日
+                {selectedLabels.lunar && (
+                  <span className="calendar-day-head-lunar">
+                    {selectedLabels.lunar}
+                  </span>
+                )}
+                {selectedLabels.festival && (
+                  <span className="calendar-day-head-festival">
+                    {selectedLabels.festival}
+                  </span>
+                )}
               </span>
               <span className="muted">{dayEvents.length} 个日历事件</span>
             </div>
