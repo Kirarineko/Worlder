@@ -278,13 +278,15 @@ export function HistoryCalendarView({ tab, onOpenFile }: Props) {
                 >
                   <span className="calendar-day-top">
                     <span className="calendar-day-number">{day}</span>
-                    {labels.lunar && (
-                      <span className="calendar-day-lunar">{labels.lunar}</span>
-                    )}
+                    <span className="calendar-day-labels">
+                      {labels.lunar && (
+                        <span className="calendar-day-lunar">{labels.lunar}</span>
+                      )}
+                      {labels.festival && (
+                        <span className="calendar-day-festival">{labels.festival}</span>
+                      )}
+                    </span>
                   </span>
-                  {labels.festival && (
-                    <span className="calendar-day-festival">{labels.festival}</span>
-                  )}
                   <span className="calendar-day-events">
                     {events.slice(0, 2).map((event, eventIndex) => (
                       <span
