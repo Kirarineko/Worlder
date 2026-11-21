@@ -25,12 +25,13 @@ import type {
 } from '@shared/types';
 import { assetUrl } from '@shared/api';
 import {
+  CREATURE_FACETS,
   creatureAncestorPaths,
-  creatureSpeciesMatchesLevels,
+  creatureFacetOptions,
+  creatureSpeciesMatchesFacets,
   creatureSpeciesMatchesQuery,
-  creatureTaxonNames,
   filterCreatureTree,
-  normalizeCreatureLevels
+  type CreatureFacetFilters
 } from '@shared/creatures';
 
 interface Props {
@@ -108,11 +109,10 @@ export function CreatureExplorer({
 }: Props) {
   const [query, setQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
-  const [levelFilters, setLevelFilters] = useState<Record<number, string>>({});
+  const [facetFilters, setFacetFilters] = useState<CreatureFacetFilters>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [noticeOpen, setNoticeOpen] = useState(false);
 
-  const levels = snapshot?.levels ?? normalizeCreatureLevels(section.levels);
   const species = snapshot?.species ?? [];
   const invalidCount = species.filter((item) => !item.baseExists).length;
   const warnings = useMemo(() => {
@@ -129,8 +129,10 @@ export function CreatureExplorer({
   }, [snapshot]);
 
   const hasQuery = query.trim().length > 0;
-  const activeLevelCount = Object.values(levelFilters).filter(Boolean).length;
-  const filtering = hasQuery || activeLevelCount > 0;
+  const activeFacetCount = Object.values(facetFilters).filter(
+    (values) => (values?.length ?? 0) > 0
+  ).length;
+  const filtering = hasQuery || activeFacetCount > 0;
 
   const filteredTree = useMemo(() => {
     if (!snapshot) {
@@ -143,9 +145,9 @@ export function CreatureExplorer({
       snapshot.tree,
       (item) =>
         creatureSpeciesMatchesQuery(item, query) &&
-        creatureSpeciesMatchesLevels(item, levelFilters)
+        creatureSpeciesMatchesFacets(item, facetFilters)
     );
-  }, [filtering, levelFilters, query, snapshot]);
+  }, [facetFilters, filtering, query, snapshot]);
 
   const visibleCount = useMemo(() => {
     if (!filteredTree) {
@@ -161,10 +163,7 @@ export function CreatureExplorer({
     return count(filteredTree);
   }, [filteredTree]);
 
-  const levelOptions = useMemo(
-    () => levels.map((_, index) => creatureTaxonNames(species, index)),
-    [levels, species]
-  );
+  const facetOptions = useMemo(() => creatureFacetOptions(species), [species]);
 
   useEffect(() => {
     if (!activePath) {
@@ -208,7 +207,17 @@ export function CreatureExplorer({
 
   const resetFilters = () => {
     setQuery('');
-    setLevelFilters({});
+    setFacetFilters({});
+  };
+
+  const toggleFacet = (key: keyof CreatureFacetFilters, value: string) => {
+    setFacetFilters((prev) => {
+      const current = prev[key] ?? [];
+      const next = current.includes(value)
+        ? current.filter((item) => item !== value)
+        : [...current, value];
+      return { ...prev, [key]: next };
+    });
   };
 
   const openSpecies = (node: CreatureSpeciesNode) => {
@@ -387,8 +396,8 @@ export function CreatureExplorer({
             onClick={() => setFilterOpen((value) => !value)}
           >
             <SlidersHorizontal size={15} />
-            {activeLevelCount > 0 && (
-              <span className="filter-badge">{activeLevelCount}</span>
+            {activeFacetCount > 0 && (
+              <span className="filter-badge">{activeFacetCount}</span>
             )}
           </button>
           <button type="button" className="icon-button" title="刷新" onClick={onRefresh}>
@@ -420,8 +429,8 @@ export function CreatureExplorer({
       {filterOpen && (
         <div className="filter-panel">
           <div className="filter-panel-head">
-            <span>按分类筛选</span>
-            {activeLevelCount > 0 && (
+            <span>按属性筛选</span>
+            {activeFacetCount > 0 && (
               <button type="button" className="text-button" onClick={resetFilters}>
                 <RotateCcw size={11} />
                 重置
@@ -429,34 +438,33 @@ export function CreatureExplorer({
             )}
           </div>
           <div className="filter-panel-scroll">
-            <div className="creature-filter-grid">
-              {levels.map((level, index) => {
-                const options = levelOptions[index] ?? [];
-                return (
-                  <label className="creature-filter-field" key={`${level}-${index}`}>
-                    <span className="filter-label">{level}</span>
-                    <select
-                      className="input creature-filter-select"
-                      value={levelFilters[index] ?? ''}
-                      disabled={options.length === 0}
-                      onChange={(event) =>
-                        setLevelFilters((prev) => ({
-                          ...prev,
-                          [index]: event.target.value
-                        }))
-                      }
-                    >
-                      <option value="">全部</option>
-                      {options.map((item) => (
-                        <option value={item} key={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                );
-              })}
-            </div>
+            {CREATURE_FACETS.map((facet) => {
+              const options = facetOptions[facet.key];
+              if (options.length === 0) {
+                return null;
+              }
+              return (
+                <div className="filter-group" key={facet.key}>
+                  <div className="filter-label">{facet.label}</div>
+                  <div className="filter-chips">
+                    {options.map((value) => {
+                      const active = (facetFilters[facet.key] ?? []).includes(value);
+                      return (
+                        <button
+                          type="button"
+                          className={`filter-chip${active ? ' active' : ''}`}
+                          aria-pressed={active}
+                          key={value}
+                          onClick={() => toggleFacet(facet.key, value)}
+                        >
+                          {value}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

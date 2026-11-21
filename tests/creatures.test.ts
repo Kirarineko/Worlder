@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CREATURE_FACETS,
   DEFAULT_CREATURE_LEVELS,
   collectCreatureSpecies,
   creatureAncestorPaths,
-  creatureSpeciesMatchesLevels,
+  creatureFacetOptions,
+  creatureFacetValues,
+  creatureSpeciesMatchesFacets,
   creatureSpeciesMatchesQuery,
-  creatureTaxonNames,
   creatureTreeLevelCounts,
   filterCreatureTree,
   normalizeCreatureLevels
@@ -69,15 +71,49 @@ function taxon(
   };
 }
 
+function withTraits(
+  node: CreatureSpeciesNode,
+  traits: Partial<CreatureSpeciesNode>
+): CreatureSpeciesNode {
+  return { ...node, ...traits };
+}
+
 function fixture(): CreatureTaxonNode {
   return taxon('生物', '生物', 0, [
     taxon('生物/动物界', '动物界', 1, [
       taxon('生物/动物界/猫科', '猫科', 2, [
-        species('生物/动物界/猫科/家猫', '家猫', ['动物界', '猫科', '家猫'], ['猫咪']),
-        species('生物/动物界/猫科/野猫', '野猫', ['动物界', '猫科', '野猫'])
+        withTraits(
+          species('生物/动物界/猫科/家猫', '家猫', ['动物界', '猫科', '家猫'], ['猫咪']),
+          {
+            habitat: '城市与村落',
+            diet: '肉食',
+            size: '小型',
+            danger: '低',
+            tags: ['常见', '伴侣动物']
+          }
+        ),
+        withTraits(
+          species('生物/动物界/猫科/野猫', '野猫', ['动物界', '猫科', '野猫']),
+          {
+            habitat: '林缘与荒野',
+            diet: '肉食',
+            size: '小型',
+            danger: '中',
+            tags: ['野生']
+          }
+        )
       ]),
       taxon('生物/动物界/犬科', '犬科', 2, [
-        species('生物/动物界/犬科/家犬', '家犬', ['动物界', '犬科', '家犬'], ['狗'])
+        withTraits(
+          species('生物/动物界/犬科/家犬', '家犬', ['动物界', '犬科', '家犬'], ['狗']),
+          {
+            habitat: '城市与村落',
+            diet: '杂食',
+            size: '中型',
+            danger: '低',
+            tags: ['常见', '伴侣动物']
+          }
+        )
       ])
     ]),
     taxon('生物/植物界', '植物界', 1, [])
@@ -101,12 +137,10 @@ describe('creature taxonomy helpers', () => {
     ]);
   });
 
-  it('collects taxon names and counts by level', () => {
+  it('counts taxa by level', () => {
     const tree = fixture();
     const all = collectCreatureSpecies(tree);
     expect(all.map((item) => item.name)).toEqual(['家猫', '家犬', '野猫']);
-    expect(creatureTaxonNames(all, 0)).toEqual(['动物界']);
-    expect(creatureTaxonNames(all, 1)).toEqual(['猫科', '犬科']);
     expect(
       creatureTreeLevelCounts(tree, [...DEFAULT_CREATURE_LEVELS], all.length).map(
         (item) => item.count
@@ -114,22 +148,56 @@ describe('creature taxonomy helpers', () => {
     ).toEqual([2, 2, 0, 0, 0, 0, 3]);
   });
 
-  it('matches species by name, alias and level selection', () => {
-    const cat = species('生物/猫', '家猫', ['动物界', '猫科', '家猫'], ['猫咪']);
+  it('builds facet options from habitat, diet, size, danger and tags', () => {
+    const all = collectCreatureSpecies(fixture());
+    const options = creatureFacetOptions(all);
+    expect(CREATURE_FACETS.map((facet) => facet.key)).toEqual([
+      'habitat',
+      'diet',
+      'size',
+      'danger',
+      'tags'
+    ]);
+    expect(options.habitat).toEqual(
+      expect.arrayContaining(['城市与村落', '林缘与荒野'])
+    );
+    expect(options.diet).toEqual(expect.arrayContaining(['肉食', '杂食']));
+    expect(options.size).toEqual(expect.arrayContaining(['小型', '中型']));
+    expect(options.danger).toEqual(expect.arrayContaining(['低', '中']));
+    expect(options.tags).toEqual(
+      expect.arrayContaining(['常见', '伴侣动物', '野生'])
+    );
+    expect(options.tags.filter((item) => item === '常见')).toHaveLength(1);
+  });
+
+  it('matches species by name, alias and facet filters', () => {
+    const cat = withTraits(
+      species('生物/猫', '家猫', ['动物界', '猫科', '家猫'], ['猫咪']),
+      {
+        habitat: '城市与村落',
+        diet: '肉食',
+        size: '小型',
+        danger: '低',
+        tags: ['常见', '伴侣动物']
+      }
+    );
     expect(creatureSpeciesMatchesQuery(cat, '家猫')).toBe(true);
     expect(creatureSpeciesMatchesQuery(cat, '猫咪')).toBe(true);
     expect(creatureSpeciesMatchesQuery(cat, '野猫')).toBe(false);
-    expect(creatureSpeciesMatchesLevels(cat, { 0: '动物界' })).toBe(true);
-    expect(creatureSpeciesMatchesLevels(cat, { 1: '犬科' })).toBe(false);
-    expect(creatureSpeciesMatchesLevels(cat, { 0: '动物界', 1: '猫科' })).toBe(true);
-    const renamed = {
-      ...cat,
-      name: '猫咪',
-      taxonPath: ['动物界', '猫科', '目录三', '目录四', '目录五', '目录六', '家猫目录']
-    };
-    expect(creatureTaxonNames([renamed], 6)).toEqual(['猫咪']);
-    expect(creatureSpeciesMatchesLevels(renamed, { 6: '猫咪' })).toBe(true);
-    expect(creatureSpeciesMatchesLevels(renamed, { 6: '家猫目录' })).toBe(false);
+    expect(creatureFacetValues(cat, 'habitat')).toEqual(['城市与村落']);
+    expect(creatureFacetValues(cat, 'tags')).toEqual(['常见', '伴侣动物']);
+    expect(creatureSpeciesMatchesFacets(cat, { habitat: ['城市与村落'] })).toBe(true);
+    expect(creatureSpeciesMatchesFacets(cat, { habitat: ['林缘与荒野'] })).toBe(false);
+    expect(
+      creatureSpeciesMatchesFacets(cat, { diet: ['肉食'], size: ['小型'] })
+    ).toBe(true);
+    expect(
+      creatureSpeciesMatchesFacets(cat, { danger: ['低'], habitat: ['林缘与荒野'] })
+    ).toBe(false);
+    expect(creatureSpeciesMatchesFacets(cat, { tags: ['野生', '常见'] })).toBe(true);
+    expect(
+      creatureSpeciesMatchesFacets(cat, { tags: ['野生'], diet: ['杂食'] })
+    ).toBe(false);
   });
 
   it('filters the tree and keeps matching ancestors and counts', () => {

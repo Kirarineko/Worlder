@@ -6,7 +6,67 @@ import type {
 
 export const DEFAULT_CREATURE_LEVELS = ['界', '门', '纲', '目', '科', '属', '种'] as const;
 
+export const CREATURE_FACETS = [
+  { key: 'habitat', label: '栖息地' },
+  { key: 'diet', label: '食性' },
+  { key: 'size', label: '体型' },
+  { key: 'danger', label: '危险度' },
+  { key: 'tags', label: '标签' }
+] as const;
+
+export type CreatureFacetKey = (typeof CREATURE_FACETS)[number]['key'];
+export type CreatureFacetFilters = Partial<Record<CreatureFacetKey, string[]>>;
+
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+export function creatureFacetValues(
+  species: CreatureSpeciesNode,
+  key: CreatureFacetKey
+): string[] {
+  if (key === 'tags') {
+    return species.tags.filter((item) => item.trim().length > 0);
+  }
+  const value = species[key];
+  return value.trim().length > 0 ? [value] : [];
+}
+
+export function creatureFacetOptions(
+  species: CreatureSpeciesNode[]
+): Record<CreatureFacetKey, string[]> {
+  const result = Object.fromEntries(
+    CREATURE_FACETS.map((facet) => [facet.key, new Set<string>()])
+  ) as Record<CreatureFacetKey, Set<string>>;
+  for (const item of species) {
+    for (const facet of CREATURE_FACETS) {
+      for (const value of creatureFacetValues(item, facet.key)) {
+        result[facet.key].add(value);
+      }
+    }
+  }
+  return Object.fromEntries(
+    CREATURE_FACETS.map((facet) => [
+      facet.key,
+      [...result[facet.key]].sort((a, b) => collator.compare(a, b))
+    ])
+  ) as Record<CreatureFacetKey, string[]>;
+}
+
+export function creatureSpeciesMatchesFacets(
+  species: CreatureSpeciesNode,
+  filters: CreatureFacetFilters
+): boolean {
+  for (const facet of CREATURE_FACETS) {
+    const selected = filters[facet.key];
+    if (!selected || selected.length === 0) {
+      continue;
+    }
+    const values = creatureFacetValues(species, facet.key);
+    if (!values.some((value) => selected.includes(value))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function normalizeCreatureLevels(levels: readonly string[] | null | undefined): string[] {
   if (!levels || levels.length !== DEFAULT_CREATURE_LEVELS.length) {
@@ -17,21 +77,6 @@ export function normalizeCreatureLevels(levels: readonly string[] | null | undef
     return [...DEFAULT_CREATURE_LEVELS];
   }
   return normalized;
-}
-
-export function creatureTaxonNames(
-  species: CreatureSpeciesNode[],
-  depth: number
-): string[] {
-  const values = new Set<string>();
-  for (const item of species) {
-    const name =
-      depth === 6 ? item.name : item.taxonPath[depth];
-    if (name) {
-      values.add(name);
-    }
-  }
-  return [...values].sort((a, b) => collator.compare(a, b));
 }
 
 export function creatureTreeLevelCounts(
@@ -73,24 +118,6 @@ export function creatureSpeciesMatchesQuery(
   return [species.name, ...species.aliases].some((value) =>
     value.toLowerCase().includes(normalized)
   );
-}
-
-export function creatureSpeciesMatchesLevels(
-  species: CreatureSpeciesNode,
-  selections: Record<number, string>
-): boolean {
-  for (const [depthText, name] of Object.entries(selections)) {
-    if (!name) {
-      continue;
-    }
-    const depth = Number(depthText);
-    const value =
-      depth === 6 ? species.name : species.taxonPath[depth];
-    if (value !== name) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function summarize(nodes: CreatureNode[]): { speciesCount: number; taxonCount: number } {
