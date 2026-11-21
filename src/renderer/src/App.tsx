@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Bug,
   ChevronsDownUp,
   ClipboardCopy,
   Copy,
@@ -10,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -22,10 +24,20 @@ import {
   X,
   XCircle
 } from 'lucide-react';
-import type { FileNode, GitChange, GitCommit, HistoryEvent, SectionEntry } from '@shared/types';
+import type {
+  CreatureNode,
+  FileNode,
+  GitChange,
+  GitCommit,
+  HistoryEvent,
+  SectionEntry
+} from '@shared/types';
 import { isCardPreset } from '@shared/entries';
 import { ActivityRail } from './components/ActivityRail';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
+import { CreatureDialog } from './components/CreatureDialog';
+import { CreatureExplorer } from './components/CreatureExplorer';
+import { CreatureOverview } from './components/CreatureOverview';
 import { Dialog } from './components/Dialog';
 import { DiffView } from './components/DiffView';
 import { DocumentEditor } from './components/DocumentEditor';
@@ -55,6 +67,19 @@ import type { OpenTab } from './state/types';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function relativeTaxonPath(path: string, sectionPath: string): string[] {
+  if (path === sectionPath) {
+    return [];
+  }
+  if (!path.startsWith(`${sectionPath}/`)) {
+    return [];
+  }
+  return path
+    .slice(sectionPath.length + 1)
+    .split('/')
+    .filter(Boolean);
 }
 
 function EmptyWorkspace({
@@ -369,6 +394,144 @@ export default function App() {
       });
     },
     [copyText, revealEntry, ws]
+  );
+
+  const openCreatureNodeMenu = useCallback(
+    (event: React.MouseEvent, node: CreatureNode) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!section || section.preset !== 'creature') {
+        return;
+      }
+      const primary: ContextMenuModel['primary'] = [];
+      const secondary: ContextMenuModel['primary'] = [];
+      if (node.kind === 'taxon') {
+        primary.push(
+          {
+            label: '新建物种',
+            icon: Bug,
+            onSelect: () =>
+              void ws.askCreateCreature(section, relativeTaxonPath(node.path, section.path))
+          }
+        );
+        if (node.depth < 6) {
+          primary.push({
+            label: '新建子分类',
+            icon: FolderTree,
+            onSelect: () => ws.askCreateTaxon(section, node.path)
+          });
+        }
+        if (node.noteExists && node.notePath) {
+          primary.push({
+            label: '打开分类说明',
+            icon: FileText,
+            onSelect: () => void ws.openFile(node.notePath as string)
+          });
+        }
+        primary.push(
+          {
+            label: '新建文档',
+            icon: FilePlus2,
+            onSelect: () => ws.askCreateEntry(node.path, 'file')
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameEntry(node.path, node.name)
+          },
+          {
+            label: '删除分类',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(node.path, node.name, true)
+          }
+        );
+        secondary.push(
+          {
+            label: '复制路径',
+            icon: Copy,
+            onSelect: () => void copyText(node.path)
+          },
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(node.path)
+          }
+        );
+      } else {
+        primary.push(
+          {
+            label: '打开基础档案',
+            icon: FileText,
+            disabled: !node.baseExists,
+            onSelect: () => void ws.openFile(node.basePath)
+          },
+          {
+            label: '新建文档',
+            icon: FilePlus2,
+            onSelect: () => ws.askCreateEntry(node.path, 'file')
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameEntry(node.path, node.dirName)
+          },
+          {
+            label: '删除物种',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(node.path, node.dirName, true)
+          }
+        );
+        secondary.push(
+          {
+            label: '复制路径',
+            icon: Copy,
+            onSelect: () => void copyText(node.path)
+          },
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(node.path)
+          }
+        );
+      }
+      setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
+    },
+    [copyText, revealEntry, section, ws]
+  );
+
+  const openCreatureBlankMenu = useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!section || section.preset !== 'creature') {
+        return;
+      }
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '新建物种',
+            icon: Bug,
+            onSelect: () => void ws.askCreateCreature(section)
+          },
+          {
+            label: '新建顶级分类',
+            icon: FolderTree,
+            onSelect: () => ws.askCreateTaxon(section, '')
+          },
+          {
+            label: '刷新',
+            icon: RefreshCw,
+            onSelect: () => void ws.loadCreatures(section.id)
+          }
+        ],
+        secondary: []
+      });
+    },
+    [section, ws]
   );
 
   const openHistoryEventMenu = useCallback(
@@ -702,6 +865,8 @@ export default function App() {
               ws.askCreateSectionEntry(section);
             } else if (section.preset === 'history') {
               ws.openCalendar(section);
+            } else if (section.preset === 'creature') {
+              void ws.askCreateCreature(section);
             } else {
               ws.askCreateEntry(section.path, 'file');
             }
@@ -727,6 +892,19 @@ export default function App() {
           <EmptyWorkspace
             title="搜索整个世界"
             description="在左侧输入关键词, 点击结果即可在编辑器中打开。"
+          />
+        );
+      }
+      if (section?.preset === 'creature') {
+        return (
+          <CreatureOverview
+            section={section}
+            snapshot={ws.creatureSnapshot}
+            loading={ws.creatureLoading}
+            error={ws.creatureError}
+            onOpenFile={(path) => void ws.openFile(path)}
+            onCreateCreature={() => void ws.askCreateCreature(section)}
+            onRefresh={() => void ws.loadCreatures(section.id)}
           />
         );
       }
@@ -813,6 +991,7 @@ export default function App() {
         identity={ws.gitIdentity}
         onUpdateWorldTitle={ws.updateWorldTitle}
         onUpdateSectionTitle={ws.updateSectionTitle}
+        onUpdateCreatureLevels={ws.updateCreatureLevels}
         onRevealWorld={revealWorld}
         onOpenWorld={ws.openWorld}
         onCloseWorld={() => void ws.closeWorld()}
@@ -910,6 +1089,28 @@ export default function App() {
         />
       );
     }
+    if (section && section.preset === 'creature') {
+      return (
+        <CreatureExplorer
+          key={section.id}
+          section={section}
+          snapshot={ws.creatureSnapshot}
+          loading={ws.creatureLoading}
+          error={ws.creatureError}
+          activePath={activeTab?.kind === 'file' ? activeTab.path : null}
+          selectedPath={ws.selectedPath}
+          onOpenFile={(path) => void ws.openFile(path)}
+          onSelectPath={ws.setSelectedPath}
+          onCreateCreature={(initialTaxonPath) =>
+            void ws.askCreateCreature(section, initialTaxonPath)
+          }
+          onCreateTaxon={(parentPath) => ws.askCreateTaxon(section, parentPath)}
+          onRefresh={() => void ws.loadCreatures(section.id)}
+          onNodeMenu={openCreatureNodeMenu}
+          onBlankMenu={openCreatureBlankMenu}
+        />
+      );
+    }
     if (section && isCardPreset(section.preset)) {
       return (
         <SectionEntriesExplorer
@@ -993,6 +1194,8 @@ export default function App() {
     activeTab,
     openBlankMenu,
     openCommitMenu,
+    openCreatureBlankMenu,
+    openCreatureNodeMenu,
     openEntryMenu,
     openGitChangeMenu,
     openHistoryEventMenu,
@@ -1100,6 +1303,7 @@ export default function App() {
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       <Dialog request={ws.dialog} onClose={ws.closeDialog} />
+      <CreatureDialog request={ws.creatureDialog} onClose={ws.closeCreatureDialog} />
       <Toasts toasts={ws.toasts} onRemove={ws.removeToast} />
     </div>
   );

@@ -12,7 +12,16 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { shell } from 'electron';
 import { stringify } from 'yaml';
-import { DEFAULT_BASE_FILE, asString, isCardPreset } from '../shared/entries';
+import {
+  DEFAULT_CREATURE_LEVELS,
+  normalizeCreatureLevels
+} from '../shared/creatures';
+import {
+  DEFAULT_BASE_FILE,
+  asString,
+  fieldStrings,
+  isCardPreset
+} from '../shared/entries';
 import { parseFrontmatter } from '../shared/frontmatter';
 import {
   HISTORY_ERA_DIRS,
@@ -32,11 +41,19 @@ import {
   validateEntryName
 } from '../shared/paths';
 import type {
+  CreateCreatureInput,
+  CreateCreatureResult,
   CreateEntryInput,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
+  CreateTaxonInput,
+  CreateTaxonResult,
+  CreatureNode,
+  CreatureSnapshot,
+  CreatureSpeciesNode,
+  CreatureTaxonNode,
   FileNode,
   FileReadResult,
   HistoryEra,
@@ -66,7 +83,15 @@ const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_HISTORY_EVENTS = 4000;
 const MAX_HISTORY_FILE_BYTES = 4 * 1024 * 1024;
 const HISTORY_OVERVIEW_FILE = '总览.md';
-const OPTIONAL_DEFAULT_PRESETS = new Set<SectionPreset>(['character', 'city', 'history']);
+const CREATURE_NOTE_FILE = '_taxon.md';
+const MAX_CREATURE_NODES = 6000;
+const MAX_CREATURE_SPECIES = 4000;
+const OPTIONAL_DEFAULT_PRESETS = new Set<SectionPreset>([
+  'character',
+  'city',
+  'creature',
+  'history'
+]);
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 function isSkipped(name: string): boolean {
@@ -125,11 +150,20 @@ function defaultSections(): WorldSectionConfig[] {
       baseFile: DEFAULT_BASE_FILE
     },
     {
+      id: 'sec_creature',
+      preset: 'creature',
+      title: '生物',
+      path: '生物',
+      order: 3,
+      baseFile: DEFAULT_BASE_FILE,
+      levels: [...DEFAULT_CREATURE_LEVELS]
+    },
+    {
       id: 'sec_history',
       preset: 'history',
       title: '历史',
       path: 'history',
-      order: 3,
+      order: 4,
       calendar: 'date.json'
     }
   ];
@@ -209,6 +243,52 @@ function historyEventTemplate(
   return `---\n${yaml}\n---\n\n# ${title}\n\n在这里写下事件的经过、影响和相关人物。\n`;
 }
 
+function creatureTemplate(name: string, summary: string): string {
+  const data = {
+    id: createEntryId(),
+    type: 'creature',
+    name,
+    aliases: [],
+    summary,
+    image: '',
+    habitat: '',
+    diet: '',
+    size: '',
+    danger: '',
+    tags: []
+  };
+  const yaml = stringify(data).trimEnd();
+  return `---\n${yaml}\n---\n\n# ${name}\n\n在这里写下这种生物的外观, 习性, 分布和与其他物种的关系.\n`;
+}
+
+function taxonTemplate(name: string, summary: string): string {
+  const data = {
+    id: createEntryId(),
+    type: 'taxon',
+    name,
+    summary
+  };
+  const yaml = stringify(data).trimEnd();
+  return `---\n${yaml}\n---\n\n# ${name}\n\n在这里写下这个分类的共同特征和划分依据.\n`;
+}
+
+function summarizeCreatureNodes(nodes: CreatureNode[]): {
+  speciesCount: number;
+  taxonCount: number;
+} {
+  let speciesCount = 0;
+  let taxonCount = 0;
+  for (const node of nodes) {
+    if (node.kind === 'species') {
+      speciesCount += 1;
+      continue;
+    }
+    speciesCount += node.speciesCount;
+    taxonCount += 1 + node.taxonCount;
+  }
+  return { speciesCount, taxonCount };
+}
+
 function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new AppError('WORLD_INVALID', 'worlder.json 必须是一个对象');
@@ -285,9 +365,18 @@ function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
       result.calendar = section.calendar.trim();
     }
     if (Array.isArray(section.levels)) {
-      const levels = section.levels.filter((level): level is string => typeof level === 'string');
+      const levels = section.levels
+        .filter((level): level is string => typeof level === 'string')
+        .map((level) => level.trim());
       if (levels.length !== 7) {
         throw new AppError('WORLD_INVALID', 'levels 必须包含 7 个层级名称');
+      }
+      if (
+        levels.some(
+          (level) => !level || level.length > 24 || /[\r\n\t]/.test(level)
+        )
+      ) {
+        throw new AppError('WORLD_INVALID', 'levels 中的层级名称无效');
       }
       result.levels = levels;
     }
@@ -466,9 +555,11 @@ export class WorldService {
         ? ['角色']
         : base === 'City'
           ? ['城市']
-          : base === 'history'
-            ? ['历史', 'History']
-            : [];
+          : base === '生物'
+            ? ['Creature']
+            : base === 'history'
+              ? ['历史', 'History']
+              : [];
     const candidates = [base, ...fallbacks];
     return candidates.find((candidate) => !conflicts(candidate)) ?? null;
   }
@@ -580,6 +671,11 @@ export class WorldService {
       if (exists) {
         if (isCardPreset(section.preset)) {
           entryCount = await this.countEntryDirectories(abs);
+        } else if (section.preset === 'creature') {
+          entryCount = await this.countCreatureSpecies(
+            abs,
+            section.baseFile ?? DEFAULT_BASE_FILE
+          );
         } else if (section.preset === 'history') {
           entryCount = await this.countHistoryEvents(abs);
         } else if (section.preset === 'basic') {
@@ -661,6 +757,42 @@ export class WorldService {
     for (const era of Object.values(HISTORY_ERA_DIRS)) {
       await walk(join(dir, era));
     }
+    return count;
+  }
+
+  private async countCreatureSpecies(
+    dir: string,
+    baseName: string,
+    limit = 5000
+  ): Promise<number> {
+    let count = 0;
+    const walk = async (current: string, depth: number): Promise<void> => {
+      if (count >= limit) {
+        return;
+      }
+      let entries;
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      const hasBase = entries.some(
+        (entry) => entry.isFile() && entry.name === baseName
+      );
+      if (depth === 7 || hasBase) {
+        count += 1;
+        return;
+      }
+      for (const entry of entries) {
+        if (count >= limit || isSkipped(entry.name) || entry.isSymbolicLink()) {
+          continue;
+        }
+        if (entry.isDirectory()) {
+          await walk(join(current, entry.name), depth + 1);
+        }
+      }
+    };
+    await walk(dir, 0);
     return count;
   }
 
@@ -911,6 +1043,467 @@ export class WorldService {
       path: toPosixPath(targetRel),
       basePath: toPosixPath(`${targetRel}/${baseName}`)
     };
+  }
+
+  async listCreatureTree(sectionId: string): Promise<CreatureSnapshot> {
+    const { section, abs } = await this.sectionRoot(sectionId);
+    if (section.preset !== 'creature') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是生物板块');
+    }
+    const levels = normalizeCreatureLevels(section.levels);
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    const root: CreatureTaxonNode = {
+      kind: 'taxon',
+      name: section.title,
+      path: section.path,
+      depth: 0,
+      notePath: null,
+      noteExists: false,
+      summary: '',
+      error: null,
+      children: [],
+      speciesCount: 0,
+      taxonCount: 0
+    };
+    const species: CreatureSpeciesNode[] = [];
+    const warnings: string[] = [];
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      return {
+        sectionId: section.id,
+        levels,
+        tree: root,
+        species,
+        warnings: ['生物板块目录不存在']
+      };
+    }
+    if (!info.isDirectory()) {
+      throw new AppError('SECTION_PRESET_INVALID', '生物板块路径不是目录');
+    }
+    await this.assertRealPathInside(abs, true);
+
+    let nodes = 0;
+    let stopped = false;
+    let deepWarning = false;
+
+    const readSpecies = async (
+      dirAbs: string,
+      relDir: string,
+      names: string[],
+      depth: number
+    ): Promise<CreatureSpeciesNode> => {
+      const dirName = names.at(-1) ?? relDir.split('/').at(-1) ?? '';
+      const basePath = `${relDir}/${baseName}`;
+      let baseExists = false;
+      let data: Record<string, unknown> | null = null;
+      let error: string | null = null;
+      try {
+        const baseInfo = await stat(join(dirAbs, baseName));
+        if (!baseInfo.isFile()) {
+          error = '基础档案不是文件';
+        } else {
+          baseExists = true;
+          const content = await readFile(join(dirAbs, baseName), 'utf8');
+          const frontmatter = parseFrontmatter(content);
+          if (frontmatter.error) {
+            error = frontmatter.error;
+          } else {
+            data = frontmatter.data ?? {};
+          }
+        }
+      } catch {
+        error = '基础档案缺失';
+      }
+      const imageValue = asString(data?.image) ?? asString(data?.avatar);
+      let imagePath: string | null = null;
+      if (imageValue && isImagePath(imageValue)) {
+        const resolved = resolveWithin(relDir, imageValue);
+        if (resolved && resolved.startsWith(`${relDir}/`)) {
+          try {
+            const imageInfo = await stat(join(this.root, ...resolved.split('/')));
+            if (imageInfo.isFile()) {
+              imagePath = resolved;
+            }
+          } catch {
+            imagePath = null;
+          }
+        }
+      }
+      const speciesWarnings: string[] = [];
+      if (depth !== 7) {
+        speciesWarnings.push(`物种应放在第 7 级, 当前位于第 ${depth} 级`);
+      }
+      const type = asString(data?.type);
+      if (type && type !== 'creature') {
+        speciesWarnings.push(`类型应为 creature, 当前为 ${type}`);
+      }
+      return {
+        kind: 'species',
+        path: relDir,
+        basePath,
+        dirName,
+        depth,
+        taxonPath: names,
+        name: asString(data?.name) ?? dirName,
+        aliases: fieldStrings(data, 'aliases'),
+        summary: asString(data?.summary) ?? '',
+        imagePath,
+        habitat: asString(data?.habitat) ?? '',
+        diet: asString(data?.diet) ?? '',
+        size: asString(data?.size) ?? '',
+        danger: asString(data?.danger) ?? '',
+        tags: fieldStrings(data, 'tags'),
+        baseExists,
+        error,
+        warnings: speciesWarnings
+      };
+    };
+
+    const readTaxonNote = async (
+      dirAbs: string,
+      relDir: string
+    ): Promise<{
+      notePath: string;
+      noteExists: boolean;
+      summary: string;
+      error: string | null;
+    }> => {
+      const notePath = `${relDir}/${CREATURE_NOTE_FILE}`;
+      try {
+        const noteInfo = await stat(join(dirAbs, CREATURE_NOTE_FILE));
+        if (!noteInfo.isFile()) {
+          return { notePath, noteExists: false, summary: '', error: null };
+        }
+        const content = await readFile(join(dirAbs, CREATURE_NOTE_FILE), 'utf8');
+        const frontmatter = parseFrontmatter(content);
+        if (frontmatter.error) {
+          return { notePath, noteExists: true, summary: '', error: frontmatter.error };
+        }
+        return {
+          notePath,
+          noteExists: true,
+          summary: asString(frontmatter.data?.summary) ?? '',
+          error: null
+        };
+      } catch {
+        return { notePath, noteExists: false, summary: '', error: null };
+      }
+    };
+
+    const scan = async (
+      dirAbs: string,
+      relDir: string,
+      names: string[],
+      depth: number
+    ): Promise<CreatureNode | null> => {
+      if (nodes >= MAX_CREATURE_NODES || species.length >= MAX_CREATURE_SPECIES) {
+        if (!stopped) {
+          stopped = true;
+          warnings.push(
+            `分类数量超过上限, 只显示前 ${MAX_CREATURE_SPECIES} 个物种和 ${MAX_CREATURE_NODES} 个节点`
+          );
+        }
+        return null;
+      }
+      nodes += 1;
+      let dirEntries;
+      try {
+        dirEntries = await readdir(dirAbs, { withFileTypes: true });
+      } catch {
+        return null;
+      }
+      const baseInfo = dirEntries.find(
+        (entry) => entry.isFile() && entry.name === baseName
+      );
+      if (baseInfo || depth >= 7) {
+        if (
+          depth >= 7 &&
+          !deepWarning &&
+          dirEntries.some(
+            (entry) =>
+              entry.isDirectory() && !entry.isSymbolicLink() && !isSkipped(entry.name)
+          )
+        ) {
+          deepWarning = true;
+          warnings.push('存在超过 7 级的目录, 更深层内容没有显示');
+        }
+        const item = await readSpecies(dirAbs, relDir, names, depth);
+        if (baseInfo && depth < 7) {
+          const subdirectories = dirEntries.filter(
+            (entry) =>
+              entry.isDirectory() && !entry.isSymbolicLink() && !isSkipped(entry.name)
+          ).length;
+          if (subdirectories > 0) {
+            item.warnings.push(
+              `物种目录内还有 ${subdirectories} 个子目录, 未纳入分类树`
+            );
+          }
+        }
+        species.push(item);
+        return item;
+      }
+      const note = await readTaxonNote(dirAbs, relDir);
+      const children: CreatureNode[] = [];
+      for (const entry of dirEntries) {
+        if (nodes >= MAX_CREATURE_NODES || species.length >= MAX_CREATURE_SPECIES) {
+          break;
+        }
+        if (
+          !entry.isDirectory() ||
+          entry.isSymbolicLink() ||
+          isSkipped(entry.name)
+        ) {
+          continue;
+        }
+        const child = await scan(
+          join(dirAbs, entry.name),
+          `${relDir}/${entry.name}`,
+          [...names, entry.name],
+          depth + 1
+        );
+        if (child) {
+          children.push(child);
+        }
+      }
+      children.sort((a, b) => collator.compare(a.name, b.name));
+      return {
+        kind: 'taxon',
+        name: names.at(-1) ?? section.title,
+        path: relDir,
+        depth,
+        notePath: note.notePath,
+        noteExists: note.noteExists,
+        summary: note.summary,
+        error: note.error,
+        children,
+        ...summarizeCreatureNodes(children)
+      };
+    };
+
+    const rootEntries = await readdir(abs, { withFileTypes: true });
+    for (const entry of rootEntries) {
+      if (nodes >= MAX_CREATURE_NODES || species.length >= MAX_CREATURE_SPECIES) {
+        break;
+      }
+      if (!entry.isDirectory() || entry.isSymbolicLink() || isSkipped(entry.name)) {
+        continue;
+      }
+      const child = await scan(
+        join(abs, entry.name),
+        `${section.path}/${entry.name}`,
+        [entry.name],
+        1
+      );
+      if (child) {
+        root.children.push(child);
+      }
+    }
+    root.children.sort((a, b) => collator.compare(a.name, b.name));
+    Object.assign(root, summarizeCreatureNodes(root.children));
+    species.sort((a, b) => collator.compare(a.name, b.name));
+    return {
+      sectionId: section.id,
+      levels,
+      tree: root,
+      species,
+      warnings
+    };
+  }
+
+  async createCreature(input: CreateCreatureInput): Promise<CreateCreatureResult> {
+    const { section, abs } = await this.sectionRoot(input.sectionId);
+    if (section.preset !== 'creature') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是生物板块');
+    }
+    const nameError = validateEntryName(input.name);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    if (
+      !Array.isArray(input.taxonPath) ||
+      input.taxonPath.length !== 6 ||
+      input.taxonPath.some((item) => typeof item !== 'string')
+    ) {
+      throw new AppError('CREATURE_INVALID', '物种需要完整的前六级分类');
+    }
+    const taxonNames = input.taxonPath.map((item) => item.trim());
+    for (const [index, name] of taxonNames.entries()) {
+      const error = validateEntryName(name);
+      if (error) {
+        throw new AppError(
+          'CREATURE_INVALID',
+          `第 ${index + 1} 级分类无效: ${error}`
+        );
+      }
+    }
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    if (!existsSync(abs)) {
+      await mkdir(abs, { recursive: true });
+    }
+    await this.assertRealPathInside(abs, true);
+    const createdDirs: string[] = [];
+    let currentAbs = abs;
+    let currentRel = section.path;
+    try {
+      for (const name of taxonNames) {
+        const nextAbs = join(currentAbs, name);
+        const nextRel = `${currentRel}/${name}`;
+        let exists = false;
+        try {
+          const itemInfo = await stat(nextAbs);
+          exists = itemInfo.isDirectory();
+          if (!exists) {
+            throw new AppError('CREATURE_CONFLICT', `分类位置被文件占用: ${nextRel}`);
+          }
+        } catch (error) {
+          if (error instanceof AppError) {
+            throw error;
+          }
+        }
+        if (exists) {
+          if (existsSync(join(nextAbs, baseName))) {
+            throw new AppError(
+              'CREATURE_CONFLICT',
+              `「${name}」已经是物种目录, 不能继续作为分类`
+            );
+          }
+        } else {
+          if (existsSync(nextAbs)) {
+            throw new AppError('CREATURE_CONFLICT', `路径已存在: ${nextRel}`);
+          }
+          await mkdir(nextAbs);
+          createdDirs.push(nextRel);
+          await writeFile(join(nextAbs, CREATURE_NOTE_FILE), taxonTemplate(name, ''), {
+            encoding: 'utf8',
+            flag: 'wx'
+          });
+        }
+        currentAbs = nextAbs;
+        currentRel = nextRel;
+      }
+      const speciesAbs = join(currentAbs, input.name);
+      const speciesRel = `${currentRel}/${input.name}`;
+      if (existsSync(speciesAbs)) {
+        throw new AppError('CREATURE_EXISTS', '这个分类下已有同名物种或目录');
+      }
+      await mkdir(speciesAbs);
+      createdDirs.push(speciesRel);
+      await writeFile(
+        join(speciesAbs, baseName),
+        creatureTemplate(input.name, input.summary?.trim() ?? ''),
+        { encoding: 'utf8', flag: 'wx' }
+      );
+      return {
+        path: toPosixPath(speciesRel),
+        basePath: toPosixPath(`${speciesRel}/${baseName}`),
+        createdTaxa: createdDirs.slice(0, -1).map(toPosixPath)
+      };
+    } catch (error) {
+      for (const rel of createdDirs.reverse()) {
+        await rm(join(this.root, ...rel.split('/')), {
+          recursive: true,
+          force: true
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  async createTaxon(input: CreateTaxonInput): Promise<CreateTaxonResult> {
+    const { section, abs } = await this.sectionRoot(input.sectionId);
+    if (section.preset !== 'creature') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是生物板块');
+    }
+    const nameError = validateEntryName(input.name);
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    const parentRel = input.parentPath
+      ? normalizeWorldPath(input.parentPath).replace(/\/+$/, '')
+      : section.path;
+    if (parentRel !== section.path && !parentRel.startsWith(`${section.path}/`)) {
+      throw new AppError('CREATURE_INVALID', '分类必须位于生物板块内');
+    }
+    const depth =
+      parentRel === section.path
+        ? 0
+        : parentRel.slice(section.path.length + 1).split('/').length;
+    if (depth >= 6) {
+      throw new AppError('CREATURE_INVALID', '最多创建到第 6 级分类, 第 7 级是物种');
+    }
+    const parentAbs = join(this.root, ...parentRel.split('/'));
+    if (!existsSync(abs)) {
+      await mkdir(abs, { recursive: true });
+    }
+    let parentInfo;
+    try {
+      parentInfo = await stat(parentAbs);
+    } catch {
+      throw new AppError('PATH_NOT_FOUND', '上级分类不存在');
+    }
+    if (!parentInfo.isDirectory()) {
+      throw new AppError('CREATURE_INVALID', '上级分类不是目录');
+    }
+    await this.assertRealPathInside(parentAbs, true);
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    if (existsSync(join(parentAbs, baseName))) {
+      throw new AppError('CREATURE_INVALID', '物种目录不能再创建子分类');
+    }
+    const targetAbs = join(parentAbs, input.name);
+    const targetRel = `${parentRel}/${input.name}`;
+    if (existsSync(targetAbs)) {
+      throw new AppError('CREATURE_EXISTS', '同名分类或文件已存在');
+    }
+    await mkdir(targetAbs);
+    try {
+      await writeFile(
+        join(targetAbs, CREATURE_NOTE_FILE),
+        taxonTemplate(input.name, input.summary?.trim() ?? ''),
+        { encoding: 'utf8', flag: 'wx' }
+      );
+    } catch (error) {
+      await rm(targetAbs, { recursive: true, force: true }).catch(() => undefined);
+      throw new AppError(
+        'CREATURE_CREATE_FAILED',
+        '无法创建分类说明',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+    return {
+      path: toPosixPath(targetRel),
+      notePath: toPosixPath(`${targetRel}/${CREATURE_NOTE_FILE}`)
+    };
+  }
+
+  async updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    const section = config.sections.find((item) => item.id === sectionId);
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    if (section.preset !== 'creature') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是生物板块');
+    }
+    if (!Array.isArray(levels) || levels.length !== 7) {
+      throw new AppError('CREATURE_INVALID', '分类层级必须正好是 7 个');
+    }
+    const normalized = levels.map((level) => level.trim());
+    for (const [index, level] of normalized.entries()) {
+      if (!level) {
+        throw new AppError('CREATURE_INVALID', `第 ${index + 1} 级名称不能为空`);
+      }
+      if (level.length > 24) {
+        throw new AppError('CREATURE_INVALID', `第 ${index + 1} 级名称不能超过 24 个字符`);
+      }
+      if (/[\r\n\t]/.test(level)) {
+        throw new AppError('CREATURE_INVALID', '分类层级名称不能包含换行或制表符');
+      }
+    }
+    section.levels = [...normalized];
+    await this.writeConfigFile();
+    return this.info();
   }
 
   async listHistoryEvents(sectionId: string): Promise<HistorySnapshot> {

@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppVersions,
   Bootstrap,
+  CreateCreatureInput,
+  CreateCreatureResult,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
+  CreateTaxonInput,
+  CreateTaxonResult,
+  CreatureSnapshot,
   FileContentKind,
   FileNode,
   GitBranch,
@@ -25,6 +30,7 @@ import {
 } from '@shared/paths';
 import { flushAllSaves } from './saveRegistry';
 import type {
+  CreatureDialogRequest,
   DialogRequest,
   FileTab,
   OpenTab,
@@ -72,6 +78,19 @@ function fileTitle(info: WorldInfo | null, path: string): string {
           .replace(/^\d{1,7}(?:_\d+)?_/, '') || fileName
       );
     }
+    if (section && section.preset === 'creature') {
+      const baseFile = section.baseFile ?? '基础档案.md';
+      const remainder = path.startsWith(`${section.path}/`)
+        ? path.slice(section.path.length + 1)
+        : path;
+      const parts = remainder.split('/');
+      if (parts.at(-1) === '_taxon.md' && parts.length >= 2) {
+        return parts.at(-2) ?? basenameWorldPath(path);
+      }
+      if (parts.at(-1) === baseFile && parts.length >= 2) {
+        return parts.at(-2) ?? basenameWorldPath(path);
+      }
+    }
     if (section && isCardPreset(section.preset)) {
       const baseFile = section.baseFile ?? '基础档案.md';
       const remainder = path.startsWith(`${section.path}/`)
@@ -112,6 +131,10 @@ export function useWorkspace() {
   const [historySnapshot, setHistorySnapshot] = useState<HistorySnapshot | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [creatureSnapshot, setCreatureSnapshot] = useState<CreatureSnapshot | null>(null);
+  const [creatureLoading, setCreatureLoading] = useState(false);
+  const [creatureError, setCreatureError] = useState<string | null>(null);
+  const [creatureDialog, setCreatureDialog] = useState<CreatureDialogRequest | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
@@ -135,6 +158,7 @@ export function useWorkspace() {
   const treeRequest = useRef(0);
   const entriesRequest = useRef(0);
   const historyRequest = useRef(0);
+  const creatureRequest = useRef(0);
   const gitRequest = useRef(0);
   const searchRequest = useRef(0);
   const worldRef = useRef<WorldInfo | null>(null);
@@ -366,6 +390,34 @@ export function useWorkspace() {
     }
   }, []);
 
+  const loadCreatures = useCallback(async (sectionId: string) => {
+    const info = worldRef.current;
+    const section = info?.sections.find((item) => item.id === sectionId);
+    if (!section || section.preset !== 'creature') {
+      setCreatureSnapshot(null);
+      setCreatureError(null);
+      return;
+    }
+    const token = (creatureRequest.current += 1);
+    setCreatureLoading(true);
+    setCreatureError(null);
+    try {
+      const snapshot = await window.worlder.listCreatureTree(sectionId);
+      if (token === creatureRequest.current && activeSectionRef.current === sectionId) {
+        setCreatureSnapshot(snapshot);
+      }
+    } catch (error) {
+      if (token === creatureRequest.current && activeSectionRef.current === sectionId) {
+        setCreatureSnapshot(null);
+        setCreatureError(messageOf(error));
+      }
+    } finally {
+      if (token === creatureRequest.current) {
+        setCreatureLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (world && activeSectionId && panel !== 'search' && panel !== 'git') {
       const section = world.sections.find((item) => item.id === activeSectionId);
@@ -373,6 +425,15 @@ export function useWorkspace() {
         void loadHistory(activeSectionId);
         setSectionEntries([]);
         setEntriesError(null);
+      } else if (section?.preset === 'creature') {
+        setCreatureSnapshot((prev) =>
+          prev && prev.sectionId !== activeSectionId ? null : prev
+        );
+        void loadCreatures(activeSectionId);
+        setSectionEntries([]);
+        setEntriesError(null);
+        setHistorySnapshot(null);
+        setHistoryError(null);
       } else {
         void loadTree(activeSectionId);
         if (section && isCardPreset(section.preset)) {
@@ -383,9 +444,11 @@ export function useWorkspace() {
         }
         setHistorySnapshot(null);
         setHistoryError(null);
+        setCreatureSnapshot(null);
+        setCreatureError(null);
       }
     }
-  }, [world?.root, panel, activeSectionId, loadTree, loadEntries, loadHistory]);
+  }, [world?.root, panel, activeSectionId, loadTree, loadEntries, loadHistory, loadCreatures]);
 
   const refreshCurrentEntries = useCallback(async () => {
     const sectionId = activeSectionRef.current;
@@ -397,8 +460,10 @@ export function useWorkspace() {
       await loadEntries(sectionId);
     } else if (section?.preset === 'history') {
       await loadHistory(sectionId);
+    } else if (section?.preset === 'creature') {
+      await loadCreatures(sectionId);
     }
-  }, [loadEntries, loadHistory]);
+  }, [loadCreatures, loadEntries, loadHistory]);
 
   const refreshGit = useCallback(async () => {
     if (!worldRef.current) {
@@ -456,6 +521,8 @@ export function useWorkspace() {
         const section = worldRef.current?.sections.find((item) => item.id === sectionId);
         if (section?.preset === 'history') {
           void loadHistory(sectionId);
+        } else if (section?.preset === 'creature') {
+          void loadCreatures(sectionId);
         } else {
           void loadTree(sectionId);
           if (section && isCardPreset(section.preset)) {
@@ -501,7 +568,7 @@ export function useWorkspace() {
       offWorld();
       offGit();
     };
-  }, [world?.root, loadTree, loadEntries, loadHistory, refreshWorldInfo]);
+  }, [world?.root, loadTree, loadEntries, loadHistory, loadCreatures, refreshWorldInfo]);
 
   useEffect(() => {
     if (!world?.root) {
@@ -1042,6 +1109,23 @@ export function useWorkspace() {
     [pushToast]
   );
 
+  const updateCreatureLevels = useCallback(
+    async (sectionId: string, levels: string[]) => {
+      try {
+        const info = await window.worlder.updateCreatureLevels(sectionId, levels);
+        worldRef.current = info;
+        setWorld(info);
+        await loadCreatures(sectionId);
+        pushToast('分类层级已更新', 'success');
+        return true;
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+        return false;
+      }
+    },
+    [loadCreatures, pushToast]
+  );
+
   const createWorld = useCallback(async () => {
     if (busy) {
       return;
@@ -1387,6 +1471,92 @@ export function useWorkspace() {
     },
     [createSectionEntry]
   );
+
+  const createCreature = useCallback(
+    async (input: CreateCreatureInput): Promise<CreateCreatureResult> => {
+      const created = await window.worlder.createCreature(input);
+      if (activeSectionRef.current === input.sectionId) {
+        await loadCreatures(input.sectionId);
+      }
+      await refreshWorldInfo();
+      setSelectedPath(created.path);
+      await openFile(created.basePath);
+      pushToast(`已新建物种 ${input.name}`, 'success');
+      return created;
+    },
+    [loadCreatures, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const createTaxon = useCallback(
+    async (input: CreateTaxonInput): Promise<CreateTaxonResult> => {
+      const created = await window.worlder.createTaxon(input);
+      if (activeSectionRef.current === input.sectionId) {
+        await loadCreatures(input.sectionId);
+      }
+      await refreshWorldInfo();
+      setSelectedPath(created.path);
+      await openFile(created.notePath);
+      pushToast(`已新建分类 ${input.name}`, 'success');
+      return created;
+    },
+    [loadCreatures, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const askCreateCreature = useCallback(
+    async (section: SectionInfo, initialTaxonPath?: string[]) => {
+      let snapshot = creatureSnapshot;
+      if (
+        activeSectionRef.current !== section.id ||
+        !snapshot ||
+        snapshot.sectionId !== section.id
+      ) {
+        try {
+          snapshot = await window.worlder.listCreatureTree(section.id);
+        } catch (error) {
+          pushToast(messageOf(error), 'error');
+          snapshot = null;
+        }
+      }
+      setCreatureDialog({
+        section,
+        snapshot,
+        initialTaxonPath,
+        submit: async (input) => {
+          await createCreature({
+            sectionId: section.id,
+            name: input.name,
+            taxonPath: input.taxonPath,
+            summary: input.summary
+          });
+        }
+      });
+    },
+    [createCreature, creatureSnapshot, pushToast]
+  );
+
+  const askCreateTaxon = useCallback(
+    (section: SectionInfo, parentPath: string) => {
+      setDialog({
+        kind: 'prompt',
+        title: '新建分类',
+        description: `位置: ${parentPath || section.path}`,
+        label: '分类名',
+        placeholder: '例如 猫科',
+        confirmLabel: '创建',
+        validate: (value) => validateEntryName(value),
+        submit: async (value) => {
+          await createTaxon({
+            sectionId: section.id,
+            parentPath: parentPath || null,
+            name: value
+          });
+        }
+      });
+    },
+    [createTaxon]
+  );
+
+  const closeCreatureDialog = useCallback(() => setCreatureDialog(null), []);
 
   const createHistoryEvent = useCallback(
     async (input: CreateHistoryEventInput): Promise<CreateHistoryEventResult> => {
@@ -1822,6 +1992,10 @@ export function useWorkspace() {
     historySnapshot,
     historyLoading,
     historyError,
+    creatureSnapshot,
+    creatureLoading,
+    creatureError,
+    creatureDialog,
     expanded,
     selectedPath,
     gitStatus,
@@ -1860,6 +2034,7 @@ export function useWorkspace() {
     loadTree,
     loadEntries,
     loadHistory,
+    loadCreatures,
     closeTab,
     closeOtherTabs,
     closeAllTabs,
@@ -1875,8 +2050,14 @@ export function useWorkspace() {
     closeWorld,
     updateWorldTitle,
     updateSectionTitle,
+    updateCreatureLevels,
     createEntry,
     createSectionEntry,
+    createCreature,
+    createTaxon,
+    askCreateCreature,
+    askCreateTaxon,
+    closeCreatureDialog,
     createHistoryEvent,
     openCalendar,
     renameEntry,

@@ -37,12 +37,12 @@ afterEach(async () => {
 });
 
 describe('WorldService', () => {
-  it('creates and opens a world with basic, character, city and history sections', async () => {
+  it('creates and opens a world with basic, character, city, creature and history sections', async () => {
     const root = await makeRoot();
     const service = new WorldService();
     const info = await service.create(root);
 
-    expect(info.sections).toHaveLength(4);
+    expect(info.sections).toHaveLength(5);
     expect(info.sections[0]).toMatchObject({
       id: 'sec_basic',
       preset: 'basic',
@@ -69,6 +69,16 @@ describe('WorldService', () => {
       entryCount: 0
     });
     expect(info.sections[3]).toMatchObject({
+      id: 'sec_creature',
+      preset: 'creature',
+      title: '生物',
+      path: '生物',
+      baseFile: '基础档案.md',
+      levels: ['界', '门', '纲', '目', '科', '属', '种'],
+      implemented: true,
+      entryCount: 0
+    });
+    expect(info.sections[4]).toMatchObject({
       id: 'sec_history',
       preset: 'history',
       title: '历史',
@@ -82,11 +92,12 @@ describe('WorldService', () => {
     expect(existsSync(join(root, 'history', '未来'))).toBe(true);
     expect(existsSync(join(root, 'history', '未知'))).toBe(true);
     expect(existsSync(join(root, 'history', 'date.json'))).toBe(true);
+    expect(existsSync(join(root, '生物'))).toBe(true);
 
     const reopened = new WorldService();
     const reopenedInfo = await reopened.open(root);
     expect(reopenedInfo.title).toBe(info.title);
-    expect(reopenedInfo.sections).toHaveLength(4);
+    expect(reopenedInfo.sections).toHaveLength(5);
   });
 
   it('creates and lists character and city card entries', async () => {
@@ -169,6 +180,255 @@ describe('WorldService', () => {
     await expect(
       service.createSectionEntry({ sectionId: 'sec_basic', name: '错误条目' })
     ).rejects.toThrow();
+  });
+
+  it('creates and lists a seven-level creature taxonomy', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const created = await service.createCreature({
+      sectionId: 'sec_creature',
+      name: '家猫',
+      taxonPath: [
+        '动物界',
+        '脊索动物门',
+        '哺乳纲',
+        '食肉目',
+        '猫科',
+        '猫属'
+      ],
+      summary: '常见的家养猫科动物'
+    });
+    expect(created.path).toBe('生物/动物界/脊索动物门/哺乳纲/食肉目/猫科/猫属/家猫');
+    expect(created.createdTaxa).toHaveLength(6);
+    expect(created.basePath.endsWith('/基础档案.md')).toBe(true);
+
+    const baseText = await readFile(
+      join(
+        root,
+        '生物',
+        '动物界',
+        '脊索动物门',
+        '哺乳纲',
+        '食肉目',
+        '猫科',
+        '猫属',
+        '家猫',
+        '基础档案.md'
+      ),
+      'utf8'
+    );
+    expect(baseText).toContain('type: creature');
+    expect(baseText).toContain('name: 家猫');
+    expect(baseText).toContain('summary: 常见的家养猫科动物');
+
+    const noteText = await readFile(
+      join(root, '生物', '动物界', '脊索动物门', '哺乳纲', '食肉目', '猫科', '_taxon.md'),
+      'utf8'
+    );
+    expect(noteText).toContain('type: taxon');
+    expect(noteText).toContain('name: 猫科');
+
+    await writeFile(
+      join(
+        root,
+        '生物',
+        '动物界',
+        '脊索动物门',
+        '哺乳纲',
+        '食肉目',
+        '猫科',
+        '猫属',
+        '家猫',
+        '立绘.png'
+      ),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==',
+        'base64'
+      )
+    );
+    await service.writeFile(
+      created.basePath,
+      baseText.replace(/^image:.*$/m, 'image: 立绘.png')
+    );
+
+    const second = await service.createCreature({
+      sectionId: 'sec_creature',
+      name: '野猫',
+      taxonPath: [
+        '动物界',
+        '脊索动物门',
+        '哺乳纲',
+        '食肉目',
+        '猫科',
+        '猫属'
+      ]
+    });
+    expect(second.createdTaxa).toHaveLength(0);
+
+    const snapshot = await service.listCreatureTree('sec_creature');
+    expect(snapshot.levels).toEqual(['界', '门', '纲', '目', '科', '属', '种']);
+    expect(snapshot.species).toHaveLength(2);
+    expect(snapshot.species.find((item) => item.name === '家猫')).toMatchObject({
+      path: '生物/动物界/脊索动物门/哺乳纲/食肉目/猫科/猫属/家猫',
+      depth: 7,
+      taxonPath: ['动物界', '脊索动物门', '哺乳纲', '食肉目', '猫科', '猫属', '家猫'],
+      summary: '常见的家养猫科动物',
+      imagePath:
+        '生物/动物界/脊索动物门/哺乳纲/食肉目/猫科/猫属/家猫/立绘.png',
+      baseExists: true,
+      error: null
+    });
+    expect(snapshot.tree.taxonCount).toBe(6);
+    expect(snapshot.tree.speciesCount).toBe(2);
+    expect(snapshot.tree.children[0]).toMatchObject({
+      kind: 'taxon',
+      name: '动物界',
+      depth: 1,
+      noteExists: true,
+      speciesCount: 2
+    });
+
+    const info = await service.info();
+    expect(info.sections.find((item) => item.preset === 'creature')?.entryCount).toBe(2);
+
+    await expect(
+      service.createCreature({
+        sectionId: 'sec_creature',
+        name: '家猫',
+        taxonPath: [
+          '动物界',
+          '脊索动物门',
+          '哺乳纲',
+          '食肉目',
+          '猫科',
+          '猫属'
+        ]
+      })
+    ).rejects.toThrow();
+  });
+
+  it('creates empty taxa and updates creature level names', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const taxon = await service.createTaxon({
+      sectionId: 'sec_creature',
+      parentPath: '生物',
+      name: '动物界'
+    });
+    expect(taxon.path).toBe('生物/动物界');
+    expect(existsSync(join(root, '生物', '动物界', '_taxon.md'))).toBe(true);
+
+    const child = await service.createTaxon({
+      sectionId: 'sec_creature',
+      parentPath: '生物/动物界',
+      name: '节肢动物门'
+    });
+    expect(child.path).toBe('生物/动物界/节肢动物门');
+
+    await expect(
+      service.createTaxon({
+        sectionId: 'sec_creature',
+        parentPath: '生物/不存在',
+        name: '错误分类'
+      })
+    ).rejects.toThrow();
+
+    const info = await service.updateCreatureLevels('sec_creature', [
+      '域',
+      '界',
+      '门',
+      '纲',
+      '目',
+      '科',
+      '属'
+    ]);
+    expect(info.sections.find((item) => item.preset === 'creature')?.levels).toEqual([
+      '域',
+      '界',
+      '门',
+      '纲',
+      '目',
+      '科',
+      '属'
+    ]);
+    const raw = JSON.parse(await readFile(join(root, 'worlder.json'), 'utf8')) as {
+      sections: Array<{ preset: string; levels?: string[] }>;
+    };
+    expect(raw.sections.find((item) => item.preset === 'creature')?.levels).toEqual([
+      '域',
+      '界',
+      '门',
+      '纲',
+      '目',
+      '科',
+      '属'
+    ]);
+
+    const snapshot = await service.listCreatureTree('sec_creature');
+    expect(snapshot.levels).toEqual(['域', '界', '门', '纲', '目', '科', '属']);
+    expect(snapshot.species).toHaveLength(0);
+    expect(snapshot.tree.taxonCount).toBe(2);
+
+    await expect(
+      service.updateCreatureLevels('sec_creature', ['域', '界'])
+    ).rejects.toThrow();
+    await expect(
+      service.createCreature({
+        sectionId: 'sec_creature',
+        name: '错误物种',
+        taxonPath: ['域', '界']
+      })
+    ).rejects.toThrow();
+  });
+
+  it('shows empty seventh-level slots as incomplete species', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    await mkdir(
+      join(root, '生物', '一层', '二层', '三层', '四层', '五层', '六层', '空槽'),
+      { recursive: true }
+    );
+
+    const snapshot = await service.listCreatureTree('sec_creature');
+    expect(snapshot.species[0]).toMatchObject({
+      name: '空槽',
+      depth: 7,
+      baseExists: false,
+      error: '基础档案缺失'
+    });
+    expect(snapshot.species[0]?.taxonPath).toHaveLength(7);
+
+    const info = await service.info();
+    expect(info.sections.find((item) => item.preset === 'creature')?.entryCount).toBe(1);
+  });
+
+  it('warns about species outside the seventh level', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    await mkdir(join(root, '生物', '散落物种'), { recursive: true });
+    await writeFile(
+      join(root, '生物', '散落物种', '基础档案.md'),
+      ['---', 'name: 散落物种', 'type: creature', '---', '', '# 散落物种', ''].join('\n'),
+      'utf8'
+    );
+
+    const snapshot = await service.listCreatureTree('sec_creature');
+    expect(snapshot.species[0]).toMatchObject({
+      name: '散落物种',
+      depth: 1
+    });
+    expect(snapshot.species[0]?.warnings.join('\n')).toContain('第 7 级');
+
+    const info = await service.info();
+    expect(info.sections.find((item) => item.preset === 'creature')?.entryCount).toBe(1);
   });
 
   it('lists legacy history files and creates new event folders', async () => {
@@ -314,7 +574,7 @@ describe('WorldService', () => {
     expect(entries.find((entry) => entry.dirName === '坏档案')?.error).toBeTruthy();
   });
 
-  it('adds missing character, city and history sections when opening an older world', async () => {
+  it('adds missing character, city, creature and history sections when opening an older world', async () => {
     const root = await makeRoot();
     await mkdir(join(root, '基础'));
     await writeFile(
@@ -334,22 +594,35 @@ describe('WorldService', () => {
       'basic',
       'character',
       'city',
+      'creature',
       'history'
     ]);
     expect(info.sections.find((item) => item.preset === 'character')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'city')?.exists).toBe(true);
+    expect(info.sections.find((item) => item.preset === 'creature')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'history')?.exists).toBe(true);
     expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
     expect(existsSync(join(root, 'history', 'date.json'))).toBe(true);
+    expect(existsSync(join(root, '生物'))).toBe(true);
 
     const raw = JSON.parse(await readFile(join(root, 'worlder.json'), 'utf8')) as {
-      sections: Array<{ preset: string }>;
+      sections: Array<{ preset: string; levels?: string[] }>;
     };
     expect(raw.sections.map((section) => section.preset)).toEqual([
       'basic',
       'character',
       'city',
+      'creature',
       'history'
+    ]);
+    expect(raw.sections.find((section) => section.preset === 'creature')?.levels).toEqual([
+      '界',
+      '门',
+      '纲',
+      '目',
+      '科',
+      '属',
+      '种'
     ]);
   });
 

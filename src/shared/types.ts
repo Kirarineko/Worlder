@@ -54,6 +54,76 @@ export interface CreateSectionEntryInput {
   name: string;
 }
 
+export interface CreatureSpeciesNode {
+  kind: 'species';
+  path: string;
+  basePath: string;
+  dirName: string;
+  depth: number;
+  taxonPath: string[];
+  name: string;
+  aliases: string[];
+  summary: string;
+  imagePath: string | null;
+  habitat: string;
+  diet: string;
+  size: string;
+  danger: string;
+  tags: string[];
+  baseExists: boolean;
+  error: string | null;
+  warnings: string[];
+}
+
+export interface CreatureTaxonNode {
+  kind: 'taxon';
+  name: string;
+  path: string;
+  depth: number;
+  notePath: string | null;
+  noteExists: boolean;
+  summary: string;
+  error: string | null;
+  children: CreatureNode[];
+  speciesCount: number;
+  taxonCount: number;
+}
+
+export type CreatureNode = CreatureTaxonNode | CreatureSpeciesNode;
+
+export interface CreatureSnapshot {
+  sectionId: string;
+  levels: string[];
+  tree: CreatureTaxonNode;
+  species: CreatureSpeciesNode[];
+  warnings: string[];
+}
+
+export interface CreateCreatureInput {
+  sectionId: string;
+  name: string;
+  taxonPath: string[];
+  summary?: string;
+}
+
+export interface CreateCreatureResult {
+  path: string;
+  basePath: string;
+  createdTaxa: string[];
+}
+
+export interface CreateTaxonInput {
+  sectionId: string;
+  parentPath: string | null;
+  name: string;
+  summary?: string;
+}
+
+export interface CreateTaxonResult {
+  path: string;
+  notePath: string;
+}
+
 export type HistoryEra = 'before' | 'after' | 'future' | 'unknown';
 
 export interface HistoryDate {

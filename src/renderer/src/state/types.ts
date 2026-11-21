@@ -1,4 +1,4 @@
-import type { FileContentKind } from '@shared/types';
+import type { CreatureSnapshot, FileContentKind, SectionInfo } from '@shared/types';
 
 export type Panel = 'home' | 'section' | 'search' | 'git' | 'settings';
 
@@ -83,6 +83,17 @@ export interface ConfirmRequest {
 }
 
 export type DialogRequest = PromptRequest | ConfirmRequest;
+
+export interface CreatureDialogRequest {
+  section: SectionInfo;
+  snapshot: CreatureSnapshot | null;
+  initialTaxonPath?: string[];
+  submit: (input: {
+    name: string;
+    taxonPath: string[];
+    summary: string;
+  }) => Promise<void>;
+}
 
 export function isFileTab(tab: OpenTab | undefined): tab is FileTab {
   return tab?.kind === 'file';

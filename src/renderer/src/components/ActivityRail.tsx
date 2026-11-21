@@ -41,6 +41,9 @@ function countLabel(section: WorldInfo['sections'][number]): string {
   if (section.preset === 'history') {
     return `${section.entryCount} 个事件`;
   }
+  if (section.preset === 'creature') {
+    return `${section.entryCount} 个物种`;
+  }
   return `${section.entryCount} 个文件`;
 }
 

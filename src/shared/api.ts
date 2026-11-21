@@ -1,10 +1,15 @@
 import type {
   Bootstrap,
+  CreateCreatureInput,
+  CreateCreatureResult,
   CreateEntryInput,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
+  CreateTaxonInput,
+  CreateTaxonResult,
+  CreatureSnapshot,
   FileNode,
   FileReadResult,
   GitBranch,
@@ -33,6 +38,10 @@ export interface WorlderApi {
   listTree(sectionId: string): Promise<FileNode[]>;
   listSectionEntries(sectionId: string): Promise<SectionEntry[]>;
   createSectionEntry(input: CreateSectionEntryInput): Promise<CreateSectionEntryResult>;
+  listCreatureTree(sectionId: string): Promise<CreatureSnapshot>;
+  createCreature(input: CreateCreatureInput): Promise<CreateCreatureResult>;
+  createTaxon(input: CreateTaxonInput): Promise<CreateTaxonResult>;
+  updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo>;
   listHistoryEvents(sectionId: string): Promise<HistorySnapshot>;
   createHistoryEvent(input: CreateHistoryEventInput): Promise<CreateHistoryEventResult>;
   readFile(path: string): Promise<FileReadResult>;

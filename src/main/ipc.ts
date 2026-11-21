@@ -4,9 +4,11 @@ import type {
   AppErrorPayload,
   AppResult,
   Bootstrap,
+  CreateCreatureInput,
   CreateEntryInput,
   CreateHistoryEventInput,
   CreateSectionEntryInput,
+  CreateTaxonInput,
   HistoryEra,
   PreferencesPatch,
   RenameEntryInput
@@ -181,6 +183,42 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
     };
     return workspace.world.createSectionEntry(entry);
   });
+
+  register(IPC.listCreatureTree, async (sectionId) =>
+    workspace.world.listCreatureTree(requireString(sectionId, 'sectionId'))
+  );
+
+  register(IPC.createCreature, async (input) => {
+    const value = requireObject(input, 'input');
+    const creature: CreateCreatureInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      name: requireString(value.name, 'name'),
+      taxonPath: requireStringArray(value.taxonPath, 'taxonPath'),
+      summary: typeof value.summary === 'string' ? value.summary : ''
+    };
+    return workspace.world.createCreature(creature);
+  });
+
+  register(IPC.createTaxon, async (input) => {
+    const value = requireObject(input, 'input');
+    const taxon: CreateTaxonInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      parentPath:
+        typeof value.parentPath === 'string' && value.parentPath.trim()
+          ? value.parentPath
+          : null,
+      name: requireString(value.name, 'name'),
+      summary: typeof value.summary === 'string' ? value.summary : ''
+    };
+    return workspace.world.createTaxon(taxon);
+  });
+
+  register(IPC.updateCreatureLevels, async (sectionId, levels) =>
+    workspace.world.updateCreatureLevels(
+      requireString(sectionId, 'sectionId'),
+      requireStringArray(levels, 'levels')
+    )
+  );
 
   register(IPC.listHistoryEvents, async (sectionId) =>
     workspace.world.listHistoryEvents(requireString(sectionId, 'sectionId'))

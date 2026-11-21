@@ -5,6 +5,7 @@ import {
   FolderOpen,
   GitBranch,
   Info,
+  Layers,
   Loader2,
   LogOut,
   RotateCcw,
@@ -12,6 +13,7 @@ import {
   Type
 } from 'lucide-react';
 import type { AppVersions, GitIdentity, GitStatusData, WorldInfo } from '@shared/types';
+import { DEFAULT_CREATURE_LEVELS } from '@shared/creatures';
 
 interface Props {
   world: WorldInfo;
@@ -22,6 +24,7 @@ interface Props {
   identity: GitIdentity | null;
   onUpdateWorldTitle: (title: string) => Promise<boolean>;
   onUpdateSectionTitle: (sectionId: string, title: string) => Promise<boolean>;
+  onUpdateCreatureLevels: (sectionId: string, levels: string[]) => Promise<boolean>;
   onRevealWorld: () => void;
   onOpenWorld: () => void;
   onCloseWorld: () => void;
@@ -44,6 +47,7 @@ export function SettingsView({
   identity,
   onUpdateWorldTitle,
   onUpdateSectionTitle,
+  onUpdateCreatureLevels,
   onRevealWorld,
   onOpenWorld,
   onCloseWorld,
@@ -58,10 +62,12 @@ export function SettingsView({
 }: Props) {
   const [title, setTitle] = useState(world.title);
   const [sectionTitles, setSectionTitles] = useState<Record<string, string>>({});
+  const [creatureLevels, setCreatureLevels] = useState<Record<string, string[]>>({});
   const [name, setName] = useState(identity?.name ?? '');
   const [email, setEmail] = useState(identity?.email ?? '');
   const [savingWorld, setSavingWorld] = useState(false);
   const [savingSection, setSavingSection] = useState<string | null>(null);
+  const [savingLevels, setSavingLevels] = useState<string | null>(null);
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [initializing, setInitializing] = useState(false);
 
@@ -72,6 +78,19 @@ export function SettingsView({
   useEffect(() => {
     setSectionTitles(
       Object.fromEntries(world.sections.map((section) => [section.id, section.title]))
+    );
+  }, [world.sections]);
+
+  useEffect(() => {
+    setCreatureLevels(
+      Object.fromEntries(
+        world.sections
+          .filter((section) => section.preset === 'creature')
+          .map((section) => [
+            section.id,
+            [...(section.levels ?? DEFAULT_CREATURE_LEVELS)]
+          ])
+      )
     );
   }, [world.sections]);
 
@@ -172,49 +191,117 @@ export function SettingsView({
             <span className="muted">修改名称不会移动文件</span>
           </div>
           <div className="section-settings-list">
-            {world.sections.map((section) => (
-              <div key={section.id} className="section-settings-row">
-                <div className="section-settings-main">
-                  <span className="section-settings-title">{section.title}</span>
-                  <span className="section-settings-path">
-                    {section.path}
-                    {!section.implemented && <span className="tag">待实现</span>}
-                    {!section.exists && <span className="tag danger">目录缺失</span>}
-                  </span>
-                </div>
-                <input
-                  className="input compact-input"
-                  value={sectionTitles[section.id] ?? section.title}
-                  maxLength={120}
-                  onChange={(event) =>
-                    setSectionTitles((prev) => ({ ...prev, [section.id]: event.target.value }))
-                  }
-                />
-                <button
-                  type="button"
-                  className="button"
-                  disabled={
-                    savingSection === section.id ||
-                    (sectionTitles[section.id] ?? section.title).trim() === section.title ||
-                    !(sectionTitles[section.id] ?? section.title).trim()
-                  }
-                  onClick={() => {
-                    setSavingSection(section.id);
-                    void onUpdateSectionTitle(
-                      section.id,
-                      sectionTitles[section.id] ?? section.title
-                    ).finally(() => setSavingSection(null));
-                  }}
-                >
-                  {savingSection === section.id ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <Check size={13} />
+            {world.sections.map((section) => {
+              const draftLevels = creatureLevels[section.id] ?? [...DEFAULT_CREATURE_LEVELS];
+              const originalLevels = section.levels ?? DEFAULT_CREATURE_LEVELS;
+              const levelsChanged = draftLevels.some(
+                (level, index) => level.trim() !== originalLevels[index]
+              );
+              return (
+                <div key={section.id} className="section-settings-item">
+                  <div className="section-settings-row">
+                    <div className="section-settings-main">
+                      <span className="section-settings-title">{section.title}</span>
+                      <span className="section-settings-path">
+                        {section.path}
+                        {!section.implemented && <span className="tag">待实现</span>}
+                        {!section.exists && <span className="tag danger">目录缺失</span>}
+                      </span>
+                    </div>
+                    <input
+                      className="input compact-input"
+                      value={sectionTitles[section.id] ?? section.title}
+                      maxLength={120}
+                      onChange={(event) =>
+                        setSectionTitles((prev) => ({
+                          ...prev,
+                          [section.id]: event.target.value
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={
+                        savingSection === section.id ||
+                        (sectionTitles[section.id] ?? section.title).trim() ===
+                          section.title ||
+                        !(sectionTitles[section.id] ?? section.title).trim()
+                      }
+                      onClick={() => {
+                        setSavingSection(section.id);
+                        void onUpdateSectionTitle(
+                          section.id,
+                          sectionTitles[section.id] ?? section.title
+                        ).finally(() => setSavingSection(null));
+                      }}
+                    >
+                      {savingSection === section.id ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : (
+                        <Check size={13} />
+                      )}
+                      保存
+                    </button>
+                  </div>
+                  {section.preset === 'creature' && (
+                    <div className="section-levels">
+                      <div className="section-levels-head">
+                        <Layers size={12} />
+                        <span>分类层级</span>
+                        <span className="section-levels-hint">
+                          只影响显示, 不会移动现有目录
+                        </span>
+                      </div>
+                      <div className="section-levels-grid">
+                        {draftLevels.map((level, index) => (
+                          <label className="section-level-field" key={`${section.id}-${index}`}>
+                            <span className="section-level-index">{index + 1}</span>
+                            <input
+                              className="input"
+                              value={level}
+                              maxLength={24}
+                              onChange={(event) =>
+                                setCreatureLevels((prev) => {
+                                  const next = [...(prev[section.id] ?? draftLevels)];
+                                  next[index] = event.target.value;
+                                  return { ...prev, [section.id]: next };
+                                })
+                              }
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <div className="section-levels-actions">
+                        <button
+                          type="button"
+                          className="button small"
+                          disabled={
+                            savingLevels === section.id ||
+                            !levelsChanged ||
+                            draftLevels.some((level) => !level.trim())
+                          }
+                          onClick={() => {
+                            setSavingLevels(section.id);
+                            void onUpdateCreatureLevels(
+                              section.id,
+                              draftLevels.map((level) => level.trim())
+                            ).finally(() => setSavingLevels(null));
+                          }}
+                        >
+                          {savingLevels === section.id ? (
+                            <Loader2 size={12} className="spin" />
+                          ) : (
+                            <Check size={12} />
+                          )}
+                          保存层级
+                        </button>
+                      </div>
+                    </div>
                   )}
-                  保存
-                </button>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -381,7 +468,7 @@ export function SettingsView({
             <span>{platform}</span>
           </div>
           <p className="settings-note">
-            当前版本实现基础、角色、城市和历史板块, 以及 YAML 属性、全文搜索和本地 Git。生物和地图板块会在后续版本加入。
+            当前版本实现基础, 角色, 城市, 生物和历史板块, 以及 YAML 属性, 全文搜索和本地 Git. 地图板块会在后续版本加入.
           </p>
         </section>
 

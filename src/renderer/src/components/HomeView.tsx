@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   BookOpen,
+  Bug,
   CalendarDays,
   Clock3,
   FileText,
@@ -45,6 +46,9 @@ function sectionSummary(section: SectionInfo | null): string {
   if (section.preset === 'history') {
     return `${section.entryCount} 个事件`;
   }
+  if (section.preset === 'creature') {
+    return `${section.entryCount} 个物种`;
+  }
   return `${section.entryCount} 个文件`;
 }
 
@@ -58,6 +62,9 @@ function sectionDescription(section: SectionInfo | null): string {
   if (section?.preset === 'history') {
     return '历史时间线、未来与未知事件, 以及独立的世界历法。';
   }
+  if (section?.preset === 'creature') {
+    return '七级分类树, 物种档案和栖息地标签. 按当前层级整理生物.';
+  }
   return 'Markdown 文档、YAML 属性和文件树。基础板块是整个世界的起点。';
 }
 
@@ -70,6 +77,9 @@ function createLabel(section: SectionInfo | null): string {
   }
   if (section?.preset === 'history') {
     return '打开日历';
+  }
+  if (section?.preset === 'creature') {
+    return '新建物种';
   }
   return '新建文档';
 }
@@ -127,7 +137,13 @@ export function HomeView({
           <section className="home-card">
             <div className="home-card-head">
               <span className="home-card-icon">
-                {section?.preset === 'history' ? <Clock3 size={18} /> : <BookOpen size={18} />}
+                {section?.preset === 'history' ? (
+                  <Clock3 size={18} />
+                ) : section?.preset === 'creature' ? (
+                  <Bug size={18} />
+                ) : (
+                  <BookOpen size={18} />
+                )}
               </span>
               <div>
                 <h2>{section?.title ?? '基础'}</h2>
@@ -146,7 +162,13 @@ export function HomeView({
                 onClick={onCreateEntry}
                 disabled={!section}
               >
-                {section?.preset === 'history' ? <CalendarDays size={12} /> : <Plus size={12} />}
+                {section?.preset === 'history' ? (
+                  <CalendarDays size={12} />
+                ) : section?.preset === 'creature' ? (
+                  <Bug size={12} />
+                ) : (
+                  <Plus size={12} />
+                )}
                 {createLabel(section)}
               </button>
             </div>

@@ -8,6 +8,10 @@ export const IPC = {
   listTree: 'world:list-tree',
   listSectionEntries: 'world:list-section-entries',
   createSectionEntry: 'world:create-section-entry',
+  listCreatureTree: 'world:list-creature-tree',
+  createCreature: 'world:create-creature',
+  createTaxon: 'world:create-taxon',
+  updateCreatureLevels: 'world:update-creature-levels',
   listHistoryEvents: 'world:list-history-events',
   createHistoryEvent: 'world:create-history-event',
   readFile: 'world:read-file',
@@ -50,4 +54,10 @@ export const IPC = {
   closeReady: 'app:close-ready'
 } as const;
 
-export const SECTION_IMPLEMENTED = new Set(['basic', 'character', 'city', 'history']);
+export const SECTION_IMPLEMENTED = new Set([
+  'basic',
+  'character',
+  'city',
+  'creature',
+  'history'
+]);
