@@ -421,20 +421,6 @@ export default function App() {
             onSelect: () => ws.askCreateTaxon(section, node.path)
           });
         }
-        if (node.noteExists && node.notePath) {
-          primary.push({
-            label: '打开分类说明',
-            icon: FileText,
-            onSelect: () => void ws.openFile(node.notePath as string)
-          });
-        } else {
-          primary.push({
-            label: '新建分类说明',
-            icon: FilePlus2,
-            onSelect: () =>
-              void ws.createTaxonNote({ sectionId: section.id, path: node.path })
-          });
-        }
         primary.push(
           {
             label: '重命名',
