@@ -1,5 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Bug, ChevronRight, Loader2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Bug,
+  ChevronDown,
+  ChevronRight,
+  Loader2
+} from 'lucide-react';
 import type {
   CreatureSnapshot,
   CreatureSpeciesNode,
@@ -71,6 +77,153 @@ function speciesSuggestionsFor(
     .filter((item): item is CreatureSpeciesNode => item.kind === 'species')
     .map((item) => item.name)
     .slice(0, 60);
+}
+
+function CreatureComboBox({
+  value,
+  suggestions,
+  placeholder,
+  autoFocus,
+  onChange
+}: {
+  value: string;
+  suggestions: string[];
+  placeholder: string;
+  autoFocus?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
+  const [placement, setPlacement] = useState<'down' | 'up'>('down');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setHighlight(-1);
+  }, [suggestions, value]);
+
+  useLayoutEffect(() => {
+    if (!open || !inputRef.current) {
+      return;
+    }
+    const rect = inputRef.current.getBoundingClientRect();
+    const scroller = inputRef.current
+      .closest('.creature-form-scroll')
+      ?.getBoundingClientRect();
+    const bottom = scroller?.bottom ?? window.innerHeight;
+    const height = Math.min(168, suggestions.length * 26 + 6);
+    setPlacement(bottom - rect.bottom < height + 8 ? 'up' : 'down');
+  }, [open, suggestions.length]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+
+  const choose = (item: string) => {
+    onChange(item);
+    inputRef.current?.focus();
+    setOpen(false);
+  };
+
+  return (
+    <div className="creature-combo" ref={containerRef}>
+      <input
+        ref={inputRef}
+        className="input creature-combo-input"
+        value={value}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setOpen(true);
+          setHighlight(-1);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (suggestions.length === 0) {
+              return;
+            }
+            setOpen(true);
+            setHighlight((prev) => Math.min(prev + 1, suggestions.length - 1));
+            return;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (suggestions.length === 0) {
+              return;
+            }
+            setOpen(true);
+            setHighlight((prev) => Math.max(prev - 1, 0));
+            return;
+          }
+          if (event.key === 'Enter' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            const item = suggestions[highlight];
+            if (item) {
+              choose(item);
+            }
+            return;
+          }
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      />
+      {suggestions.length > 0 && (
+        <button
+          type="button"
+          className="creature-combo-toggle"
+          tabIndex={-1}
+          title="展开建议"
+          onMouseDown={(event) => {
+            event.preventDefault();
+            if (document.activeElement === inputRef.current && open) {
+              setOpen(false);
+              return;
+            }
+            inputRef.current?.focus();
+            setOpen(true);
+          }}
+        >
+          <ChevronDown size={12} />
+        </button>
+      )}
+      {open && suggestions.length > 0 && (
+        <div className={`creature-combo-menu ${placement}`} role="listbox">
+          {suggestions.map((item, index) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={index === highlight}
+              className={`creature-combo-option${index === highlight ? ' active' : ''}`}
+              key={item}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                choose(item);
+              }}
+              onMouseEnter={() => setHighlight(index)}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function CreatureDialog({ request, onClose }: Props) {
@@ -203,42 +356,35 @@ export function CreatureDialog({ request, onClose }: Props) {
         </div>
 
         <div className="creature-form-scroll">
-          <label className="field">
+          <div className="field">
             <span className="field-label">物种名 · {levels.at(-1)}</span>
-            <input
-              className="input"
+            <CreatureComboBox
               value={name}
-              autoFocus
-              list="creature-species-name"
+              suggestions={speciesSuggestions}
               placeholder="例如 家猫"
-              onChange={(event) => {
-                setName(event.target.value);
+              autoFocus
+              onChange={(value) => {
+                setName(value);
                 setError(null);
               }}
             />
-            <datalist id="creature-species-name">
-              {speciesSuggestions.map((item) => (
-                <option value={item} key={item} />
-              ))}
-            </datalist>
-          </label>
+          </div>
 
           <div className="creature-form-section-title">
             上级分类 · {levels.slice(0, -1).join(' / ')}
           </div>
           <div className="creature-form-levels">
             {levels.slice(0, -1).map((level, index) => (
-              <label className="creature-form-level" key={`${level}-${index}`}>
+              <div className="creature-form-level" key={`${level}-${index}`}>
                 <span className="creature-form-level-index">{index + 1}</span>
                 <span className="creature-form-level-label">{level}</span>
-                <input
-                  className="input"
+                <CreatureComboBox
                   value={values[index] ?? ''}
-                  list={`creature-level-${index}`}
+                  suggestions={suggestions[index] ?? []}
                   placeholder={`填写${level}`}
-                  onChange={(event) => {
+                  onChange={(value) => {
                     const next = [...values];
-                    next[index] = event.target.value;
+                    next[index] = value;
                     for (let later = index + 1; later < next.length; later += 1) {
                       next[later] = '';
                     }
@@ -246,12 +392,7 @@ export function CreatureDialog({ request, onClose }: Props) {
                     setError(null);
                   }}
                 />
-                <datalist id={`creature-level-${index}`}>
-                  {suggestions[index]?.map((item) => (
-                    <option value={item} key={item} />
-                  ))}
-                </datalist>
-              </label>
+              </div>
             ))}
           </div>
 
