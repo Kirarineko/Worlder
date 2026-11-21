@@ -385,6 +385,47 @@ describe('WorldService', () => {
     ).rejects.toThrow();
   });
 
+  it('creates taxon notes on demand and rejects species paths', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const taxon = await service.createTaxon({
+      sectionId: 'sec_creature',
+      parentPath: '生物',
+      name: '动物界'
+    });
+    await rm(join(root, '生物', '动物界', '_taxon.md'));
+    const note = await service.createTaxonNote({
+      sectionId: 'sec_creature',
+      path: '生物/动物界'
+    });
+    expect(note).toMatchObject({
+      path: '生物/动物界',
+      notePath: '生物/动物界/_taxon.md',
+      created: true
+    });
+    const noteText = await readFile(join(root, '生物', '动物界', '_taxon.md'), 'utf8');
+    expect(noteText).toContain('type: taxon');
+    expect(noteText).toContain('name: 动物界');
+
+    const again = await service.createTaxonNote({
+      sectionId: 'sec_creature',
+      path: '生物/动物界'
+    });
+    expect(again.created).toBe(false);
+    expect(taxon.notePath).toBe('生物/动物界/_taxon.md');
+
+    const creature = await service.createCreature({
+      sectionId: 'sec_creature',
+      name: '家猫',
+      taxonPath: ['动物界', '脊索动物门', '哺乳纲', '食肉目', '猫科', '猫属']
+    });
+    await expect(
+      service.createTaxonNote({ sectionId: 'sec_creature', path: creature.path })
+    ).rejects.toThrow();
+  });
+
   it('shows empty seventh-level slots as incomplete species', async () => {
     const root = await makeRoot();
     const service = new WorldService();

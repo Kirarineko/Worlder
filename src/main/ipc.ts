@@ -9,6 +9,7 @@ import type {
   CreateHistoryEventInput,
   CreateSectionEntryInput,
   CreateTaxonInput,
+  CreateTaxonNoteInput,
   HistoryEra,
   PreferencesPatch,
   RenameEntryInput
@@ -211,6 +212,15 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       summary: typeof value.summary === 'string' ? value.summary : ''
     };
     return workspace.world.createTaxon(taxon);
+  });
+
+  register(IPC.createTaxonNote, async (input) => {
+    const value = requireObject(input, 'input');
+    const note: CreateTaxonNoteInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      path: requireString(value.path, 'path')
+    };
+    return workspace.world.createTaxonNote(note);
   });
 
   register(IPC.updateCreatureLevels, async (sectionId, levels) =>

@@ -30,6 +30,7 @@ const api: WorlderApi = {
   listCreatureTree: (sectionId) => invoke(IPC.listCreatureTree, sectionId),
   createCreature: (input) => invoke(IPC.createCreature, input),
   createTaxon: (input) => invoke(IPC.createTaxon, input),
+  createTaxonNote: (input) => invoke(IPC.createTaxonNote, input),
   updateCreatureLevels: (sectionId, levels) =>
     invoke(IPC.updateCreatureLevels, sectionId, levels),
   listHistoryEvents: (sectionId) => invoke(IPC.listHistoryEvents, sectionId),

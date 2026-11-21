@@ -11,6 +11,7 @@ export const IPC = {
   listCreatureTree: 'world:list-creature-tree',
   createCreature: 'world:create-creature',
   createTaxon: 'world:create-taxon',
+  createTaxonNote: 'world:create-taxon-note',
   updateCreatureLevels: 'world:update-creature-levels',
   listHistoryEvents: 'world:list-history-events',
   createHistoryEvent: 'world:create-history-event',

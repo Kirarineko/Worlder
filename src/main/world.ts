@@ -49,6 +49,8 @@ import type {
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
+  CreateTaxonNoteInput,
+  CreateTaxonNoteResult,
   CreateTaxonResult,
   CreatureNode,
   CreatureSnapshot,
@@ -1475,6 +1477,62 @@ export class WorldService {
       path: toPosixPath(targetRel),
       notePath: toPosixPath(`${targetRel}/${CREATURE_NOTE_FILE}`)
     };
+  }
+
+  async createTaxonNote(input: CreateTaxonNoteInput): Promise<CreateTaxonNoteResult> {
+    const { section } = await this.sectionRoot(input.sectionId);
+    if (section.preset !== 'creature') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是生物板块');
+    }
+    const targetRel = normalizeWorldPath(input.path);
+    if (targetRel === section.path || !targetRel.startsWith(`${section.path}/`)) {
+      throw new AppError('CREATURE_INVALID', '分类说明必须位于生物板块的分类目录内');
+    }
+    const depth = targetRel.slice(section.path.length + 1).split('/').length;
+    if (depth < 1 || depth > 6) {
+      throw new AppError('CREATURE_INVALID', '只有前六级分类需要分类说明');
+    }
+    const targetAbs = join(this.root, ...targetRel.split('/'));
+    let targetInfo;
+    try {
+      targetInfo = await stat(targetAbs);
+    } catch {
+      throw new AppError('PATH_NOT_FOUND', '分类目录不存在');
+    }
+    if (!targetInfo.isDirectory()) {
+      throw new AppError('CREATURE_INVALID', '分类说明只能放在分类目录内');
+    }
+    await this.assertRealPathInside(targetAbs, true);
+    const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
+    if (existsSync(join(targetAbs, baseName))) {
+      throw new AppError('CREATURE_INVALID', '物种目录不需要分类说明');
+    }
+    const notePath = toPosixPath(`${targetRel}/${CREATURE_NOTE_FILE}`);
+    const noteAbs = join(targetAbs, CREATURE_NOTE_FILE);
+    if (existsSync(noteAbs)) {
+      const noteInfo = await stat(noteAbs);
+      if (!noteInfo.isFile()) {
+        throw new AppError('CREATURE_INVALID', '分类说明位置已被占用');
+      }
+      return { path: targetRel, notePath, created: false };
+    }
+    const name = targetRel.split('/').at(-1) ?? section.title;
+    try {
+      await writeFile(noteAbs, taxonTemplate(name, ''), {
+        encoding: 'utf8',
+        flag: 'wx'
+      });
+    } catch (error) {
+      if (existsSync(noteAbs)) {
+        return { path: targetRel, notePath, created: false };
+      }
+      throw new AppError(
+        'CREATURE_CREATE_FAILED',
+        '无法创建分类说明',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+    return { path: targetRel, notePath, created: true };
   }
 
   async updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo> {

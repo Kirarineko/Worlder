@@ -8,6 +8,8 @@ import type {
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
+  CreateTaxonNoteInput,
+  CreateTaxonNoteResult,
   CreateTaxonResult,
   CreatureSnapshot,
   FileNode,
@@ -41,6 +43,7 @@ export interface WorlderApi {
   listCreatureTree(sectionId: string): Promise<CreatureSnapshot>;
   createCreature(input: CreateCreatureInput): Promise<CreateCreatureResult>;
   createTaxon(input: CreateTaxonInput): Promise<CreateTaxonResult>;
+  createTaxonNote(input: CreateTaxonNoteInput): Promise<CreateTaxonNoteResult>;
   updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo>;
   listHistoryEvents(sectionId: string): Promise<HistorySnapshot>;
   createHistoryEvent(input: CreateHistoryEventInput): Promise<CreateHistoryEventResult>;

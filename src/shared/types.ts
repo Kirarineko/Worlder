@@ -124,6 +124,17 @@ export interface CreateTaxonResult {
   notePath: string;
 }
 
+export interface CreateTaxonNoteInput {
+  sectionId: string;
+  path: string;
+}
+
+export interface CreateTaxonNoteResult {
+  path: string;
+  notePath: string;
+  created: boolean;
+}
+
 export type HistoryEra = 'before' | 'after' | 'future' | 'unknown';
 
 export interface HistoryDate {

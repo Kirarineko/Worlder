@@ -2785,7 +2785,7 @@ a {
   place-items: center;
   border-radius: 4px;
   color: var(--text-faint);
-  opacity: 0;
+  opacity: 0.55;
   transition: opacity 140ms ease-out, background-color 140ms ease-out;
 }
 

@@ -7,6 +7,8 @@ import type {
   CreateHistoryEventInput,
   CreateHistoryEventResult,
   CreateTaxonInput,
+  CreateTaxonNoteInput,
+  CreateTaxonNoteResult,
   CreateTaxonResult,
   CreatureSnapshot,
   FileContentKind,
@@ -1502,6 +1504,21 @@ export function useWorkspace() {
     [loadCreatures, openFile, pushToast, refreshWorldInfo]
   );
 
+  const createTaxonNote = useCallback(
+    async (input: CreateTaxonNoteInput): Promise<CreateTaxonNoteResult> => {
+      const note = await window.worlder.createTaxonNote(input);
+      if (activeSectionRef.current === input.sectionId) {
+        await loadCreatures(input.sectionId);
+      }
+      await refreshWorldInfo();
+      setSelectedPath(note.path);
+      await openFile(note.notePath);
+      pushToast(note.created ? '已创建分类说明' : '已打开分类说明', 'success');
+      return note;
+    },
+    [loadCreatures, openFile, pushToast, refreshWorldInfo]
+  );
+
   const askCreateCreature = useCallback(
     async (section: SectionInfo, initialTaxonPath?: string[]) => {
       let snapshot = creatureSnapshot;
@@ -2055,6 +2072,7 @@ export function useWorkspace() {
     createSectionEntry,
     createCreature,
     createTaxon,
+    createTaxonNote,
     askCreateCreature,
     askCreateTaxon,
     closeCreatureDialog,

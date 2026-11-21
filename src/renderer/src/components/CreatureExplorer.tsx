@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  FilePlus2,
   FileText,
   FolderTree,
   Plus,
@@ -43,6 +44,7 @@ interface Props {
   onSelectPath: (path: string) => void;
   onCreateCreature: (initialTaxonPath?: string[]) => void;
   onCreateTaxon: (parentPath: string) => void;
+  onCreateTaxonNote: (node: CreatureTaxonNode) => void;
   onRefresh: () => void;
   onNodeMenu: (event: React.MouseEvent, node: CreatureNode) => void;
   onBlankMenu: (event: React.MouseEvent) => void;
@@ -99,6 +101,7 @@ export function CreatureExplorer({
   onSelectPath,
   onCreateCreature,
   onCreateTaxon,
+  onCreateTaxonNote,
   onRefresh,
   onNodeMenu,
   onBlankMenu
@@ -290,7 +293,7 @@ export function CreatureExplorer({
               </span>
             )}
           </button>
-          {node.noteExists && node.notePath && (
+          {node.noteExists && node.notePath ? (
             <button
               type="button"
               className="creature-row-action"
@@ -298,6 +301,15 @@ export function CreatureExplorer({
               onClick={() => onOpenFile(node.notePath as string)}
             >
               <FileText size={12} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="creature-row-action"
+              title="新建分类说明"
+              onClick={() => onCreateTaxonNote(node)}
+            >
+              <FilePlus2 size={12} />
             </button>
           )}
         </div>

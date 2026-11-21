@@ -427,13 +427,15 @@ export default function App() {
             icon: FileText,
             onSelect: () => void ws.openFile(node.notePath as string)
           });
+        } else {
+          primary.push({
+            label: '新建分类说明',
+            icon: FilePlus2,
+            onSelect: () =>
+              void ws.createTaxonNote({ sectionId: section.id, path: node.path })
+          });
         }
         primary.push(
-          {
-            label: '新建文档',
-            icon: FilePlus2,
-            onSelect: () => ws.askCreateEntry(node.path, 'file')
-          },
           {
             label: '重命名',
             icon: PencilLine,
@@ -465,11 +467,6 @@ export default function App() {
             icon: FileText,
             disabled: !node.baseExists,
             onSelect: () => void ws.openFile(node.basePath)
-          },
-          {
-            label: '新建文档',
-            icon: FilePlus2,
-            onSelect: () => ws.askCreateEntry(node.path, 'file')
           },
           {
             label: '重命名',
@@ -1105,6 +1102,9 @@ export default function App() {
             void ws.askCreateCreature(section, initialTaxonPath)
           }
           onCreateTaxon={(parentPath) => ws.askCreateTaxon(section, parentPath)}
+          onCreateTaxonNote={(node) =>
+            void ws.createTaxonNote({ sectionId: section.id, path: node.path })
+          }
           onRefresh={() => void ws.loadCreatures(section.id)}
           onNodeMenu={openCreatureNodeMenu}
           onBlankMenu={openCreatureBlankMenu}
