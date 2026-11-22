@@ -49,7 +49,13 @@ export function MapInspector({
   onClose
 }: Props) {
   const definition = mapKindDefinition(selection.kind);
-  const kindOptions = mapKindsForGeometry(definition.geometry);
+  const geometryCategory =
+    selection.geometryType === 'Point' || selection.geometryType === 'MultiPoint'
+      ? 'point'
+      : selection.geometryType === 'Polygon' || selection.geometryType === 'MultiPolygon'
+        ? 'polygon'
+        : 'line';
+  const kindOptions = mapKindsForGeometry(geometryCategory);
   const classOptions = useMemo(() => {
     const values = [...definition.classes];
     if (selection.className && !values.includes(selection.className)) {

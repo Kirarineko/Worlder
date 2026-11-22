@@ -87,7 +87,7 @@ import {
 import { MapInspector } from './MapInspector';
 import { registerFlushHandler } from '../state/saveRegistry';
 import { sampleBezier, type BezierDraftNode } from '../map/bezier';
-import { geometryIntersectsSelection, selectionPolygon } from '../map/selection';
+import { geometryIntersectsSelection, selectionPolygon, bufferPolyline } from '../map/selection';
 import type { MapSelection, MapSelectionPatch, MapTool } from '../map/types';
 
 interface Props {
@@ -302,9 +302,9 @@ function styleText(feature: Feature): Text | null {
   const label = mapFeatureLabelConfig(synthetic);
   return new Text({
     text: name,
-    font: '600 12px "Segoe UI", "Microsoft YaHei UI", sans-serif',
-    fill: new Fill({ color: 'rgba(255, 255, 255, 0.94)' }),
-    stroke: new Stroke({ color: 'rgba(14, 14, 16, 0.88)', width: 3 }),
+    font: '500 11.5px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    fill: new Fill({ color: 'rgba(255, 255, 255, 0.9)' }),
+    stroke: new Stroke({ color: 'rgba(18, 18, 20, 0.82)', width: 2.2 }),
     offsetX: label.offset[0],
     offsetY: label.offset[1],
     textAlign: 'left',
@@ -342,32 +342,45 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
   if (geometryType === 'Point' || geometryType === 'MultiPoint') {
     const styles: Style[] = [];
     const isCity = definition.kind === 'city';
-    const radius = isCity
-      ? className === 'capital'
-        ? 8
+    const cityVisual =
+      className === 'capital'
+        ? { color: '#ff453a', radius: 5.4, ring: true }
         : className === 'town'
-          ? 4.8
+          ? { color: '#ff9f0a', radius: 4, ring: false }
           : className === 'village'
-            ? 4
-            : 5.8
-      : 4.8;
+            ? { color: '#ffd60a', radius: 3.2, ring: false }
+            : { color: '#ff453a', radius: 4.6, ring: false };
+    const radius = isCity ? cityVisual.radius : 4.8;
     const size = radius * dim;
+    if (isCity && cityVisual.ring) {
+      styles.push(
+        new Style({
+          image: new CircleStyle({
+            radius: size + 4.2,
+            stroke: new Stroke({ color: '#ff453a', width: 1.6 }),
+            declutterMode: 'none'
+          }),
+          zIndex: 18
+        })
+      );
+    }
     if (selected || card) {
       styles.push(
         new Style({
           image: new CircleStyle({
-            radius: size + 4.5,
+            radius: size + (isCity && cityVisual.ring ? 7.6 : 4.5),
             stroke: new Stroke({ color: ringColor, width: 2 }),
             declutterMode: 'none'
-          })
+          }),
+          zIndex: 19
         })
       );
     }
     const image = isCity
       ? new CircleStyle({
           radius: size,
-          fill: new Fill({ color: definition.color }),
-          stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.5 }),
+          fill: new Fill({ color: cityVisual.color }),
+          stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.2 }),
           declutterMode: 'none'
         })
       : new RegularShape({
@@ -375,7 +388,7 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
           radius: size + 1,
           angle: Math.PI / 4,
           fill: new Fill({ color: definition.color }),
-          stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.2 }),
+          stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.1 }),
           declutterMode: 'none'
         });
     styles.push(new Style({ image, zIndex: 20 }));
@@ -422,6 +435,8 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
           : undefined;
   if (geometryType === 'Polygon' || geometryType === 'MultiPolygon') {
     const styles: Style[] = [];
+    const outlineOnly =
+      definition.kind === 'border' || definition.kind === 'coastline';
     if (selected || card) {
       styles.push(
         new Style({
@@ -431,8 +446,13 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
     }
     styles.push(
       new Style({
-        fill: new Fill({ color: `${color}2e` }),
-        stroke: new Stroke({ color, width: 1.6 }),
+        fill: outlineOnly
+          ? new Fill({ color: 'rgba(0, 0, 0, 0)' })
+          : new Fill({ color: `${color}2e` }),
+        stroke: new Stroke({
+          color,
+          width: definition.kind === 'border' ? 2 : 1.6
+        }),
         zIndex: 12
       })
     );
@@ -537,6 +557,25 @@ function draftStyle(feature: Feature): Style | Style[] | void {
       })
     });
   }
+  if (role === 'brush-stroke') {
+    return [
+      new Style({
+        stroke: new Stroke({
+          color: 'rgba(10, 132, 255, 0.12)',
+          width: 32,
+          lineCap: 'round',
+          lineJoin: 'round'
+        })
+      }),
+      new Style({
+        stroke: new Stroke({
+          color: 'rgba(10, 132, 255, 0.55)',
+          width: 1.5,
+          lineDash: [5, 5]
+        })
+      })
+    ];
+  }
   return undefined;
 }
 
@@ -577,6 +616,7 @@ export function MapWorkspace({
   const draftSourceRef = useRef<VectorSource | null>(null);
   const lastLineKindRef = useRef('road');
   const lastPointKindRef = useRef('landmark');
+  const lastAreaKindRef = useRef('border');
   const draftPointsRef = useRef<number[][]>([]);
   const bezierNodesRef = useRef<BezierDraftNode[]>([]);
   const bezierActiveRef = useRef<number | null>(null);
@@ -620,6 +660,9 @@ export function MapWorkspace({
   const [cursorInfo, setCursorInfo] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectionMode, setSelectionMode] = useState<'select' | 'create'>('select');
+  const selectionModeRef = useRef<'select' | 'create'>('select');
+  selectionModeRef.current = selectionMode;
 
   const dirtyRef = useRef<Set<string>>(new Set());
   const historyRef = useRef<MapSnapshotState[]>([]);
@@ -895,6 +938,34 @@ export function MapWorkspace({
     [selectFeature]
   );
 
+  const commitAreaFeature = useCallback(
+    (points: number[][]) => {
+      const ring = selectionPolygon(points as Array<[number, number]>);
+      if (ring.length < 3) {
+        return;
+      }
+      const definition = mapKindDefinition(lastAreaKindRef.current);
+      const ref = layerRefs.current.get(definition.layer);
+      if (!ref) {
+        return;
+      }
+      pushHistoryRef.current();
+      const closed = [...ring, ring[0]!] as Array<[number, number]>;
+      const feature = new Feature({
+        geometry: new Polygon([closed])
+      });
+      feature.setId(newMapFeatureId());
+      feature.set('kind', definition.kind);
+      feature.set('class', definition.defaultClass);
+      feature.set('name', `新${definition.label}`);
+      feature.set('__layerId', definition.layer);
+      ref.source.addFeature(feature);
+      markDirtyRef.current(definition.layer);
+      selectFeature(feature);
+    },
+    [selectFeature]
+  );
+
   const handleMapClick = useCallback(
     (event: { pixel: number[]; coordinate: number[]; shiftKey?: boolean }) => {
       setSearchOpen(false);
@@ -990,19 +1061,23 @@ export function MapWorkspace({
         line.set('__draft', points.length > 2 ? 'polygon' : 'line');
         source.addFeature(line);
       }
-      for (const point of points) {
-        const node = new Feature({ geometry: new Point(point) });
-        node.set('__draft', 'node');
-        source.addFeature(node);
+      if (toolValue === 'polygon-select') {
+        for (const point of points) {
+          const node = new Feature({ geometry: new Point(point) });
+          node.set('__draft', 'node');
+          source.addFeature(node);
+        }
       }
       return;
     }
     if (toolValue === 'select-brush') {
       const points = draftPointsRef.current;
       if (points.length > 0) {
-        const line = new Feature({ geometry: new LineString(points) });
-        line.set('__draft', 'line');
-        source.addFeature(line);
+        if (points.length > 1) {
+          const line = new Feature({ geometry: new LineString(points) });
+          line.set('__draft', 'brush-stroke');
+          source.addFeature(line);
+        }
         const cursor = new Feature({
           geometry: new Point(points[points.length - 1] as [number, number])
         });
@@ -1067,11 +1142,16 @@ export function MapWorkspace({
         clearDraft();
         return;
       }
+      if (selectionModeRef.current === 'create') {
+        commitAreaFeature(points);
+        clearDraft();
+        return;
+      }
       const features = featuresInPolygon(points);
       selectFeatures(features, additive);
       clearDraft();
     },
-    [clearDraft, featuresInPolygon, selectFeatures]
+    [clearDraft, commitAreaFeature, featuresInPolygon, selectFeatures]
   );
 
   const finalizePolygonSelection = useCallback(
@@ -1081,11 +1161,16 @@ export function MapWorkspace({
         clearDraft();
         return;
       }
+      if (selectionModeRef.current === 'create') {
+        commitAreaFeature(points);
+        clearDraft();
+        return;
+      }
       const features = featuresInPolygon(points);
       selectFeatures(features, additive);
       clearDraft();
     },
-    [clearDraft, featuresInPolygon, selectFeatures]
+    [clearDraft, commitAreaFeature, featuresInPolygon, selectFeatures]
   );
 
   const finalizeBrush = useCallback(
@@ -1093,6 +1178,16 @@ export function MapWorkspace({
       const map = mapRef.current;
       const points = draftPointsRef.current;
       if (!map || points.length === 0) {
+        clearDraft();
+        return;
+      }
+      if (selectionModeRef.current === 'create') {
+        const resolution = viewRef.current?.getResolution() ?? 1;
+        const ring = bufferPolyline(
+          points as Array<[number, number]>,
+          16 * resolution
+        );
+        commitAreaFeature(ring);
         clearDraft();
         return;
       }
@@ -1117,7 +1212,7 @@ export function MapWorkspace({
       selectFeatures([...found], additive);
       clearDraft();
     },
-    [clearDraft, selectFeatures]
+    [clearDraft, commitAreaFeature, selectFeatures]
   );
 
   const finishDraft = useCallback(() => {
@@ -1225,6 +1320,9 @@ export function MapWorkspace({
       if (!customPointerActiveRef.current) {
         return;
       }
+      if (toolValue === 'polygon-select') {
+        return;
+      }
       const points = draftPointsRef.current;
       if (points.length === 0) {
         return;
@@ -1252,13 +1350,25 @@ export function MapWorkspace({
         return;
       }
       customPointerActiveRef.current = false;
+      if (toolValue === 'polygon-select') {
+        const down = pointerDownRef.current;
+        if (
+          down &&
+          distanceSquared(down.pixel, event.pixel) > 9 &&
+          draftPointsRef.current.length > 0
+        ) {
+          draftPointsRef.current = draftPointsRef.current.slice(0, -1);
+          updateDraftPreview();
+        }
+        return;
+      }
       if (toolValue === 'lasso') {
         finalizeLasso(event.originalEvent.shiftKey);
       } else if (toolValue === 'select-brush') {
         finalizeBrush(event.originalEvent.shiftKey);
       }
     },
-    [finalizeBrush, finalizeLasso]
+    [finalizeBrush, finalizeLasso, updateDraftPreview]
   );
   handleCustomUpRef.current = handleCustomUp;
 
@@ -1772,13 +1882,26 @@ export function MapWorkspace({
       const currentLayerId = String(feature.get('__layerId') ?? '');
       if (patch.kind) {
         const definition = mapKindDefinition(patch.kind);
-        if (definition.geometry === 'line') {
+        const geometryType = feature.getGeometry()?.getType();
+        const category =
+          geometryType === 'Point' || geometryType === 'MultiPoint'
+            ? 'point'
+            : geometryType === 'Polygon' || geometryType === 'MultiPolygon'
+              ? 'polygon'
+              : 'line';
+        if (category === 'line') {
           lastLineKindRef.current = definition.kind;
-        } else if (definition.geometry === 'point') {
+        } else if (category === 'point') {
           lastPointKindRef.current = definition.kind;
+        } else {
+          lastAreaKindRef.current = definition.kind;
         }
         const currentName = String(feature.get('name') ?? '');
-        const autoName = !currentName || currentName.startsWith('新');
+        const autoName =
+          !currentName ||
+          /^新(道路|铁路|航线|等高线|海岸线|河流|国界|城市|地标|区域|线条)$/.test(
+            currentName
+          );
         if (definition.layer !== currentLayerId) {
           const from = layerRefs.current.get(currentLayerId);
           const target = layerRefs.current.get(definition.layer);
@@ -2088,6 +2211,23 @@ export function MapWorkspace({
             </div>
           ))}
           <span className="map-toolbar-separator" />
+          <div className="map-selection-mode" title="选区工具的行为">
+            <button
+              type="button"
+              className={selectionMode === 'select' ? 'active' : ''}
+              onClick={() => setSelectionMode('select')}
+            >
+              选择
+            </button>
+            <button
+              type="button"
+              className={selectionMode === 'create' ? 'active' : ''}
+              onClick={() => setSelectionMode('create')}
+            >
+              新增
+            </button>
+          </div>
+          <span className="map-toolbar-separator" />
           <div className="map-tool-group">
             <button
               type="button"
@@ -2111,7 +2251,7 @@ export function MapWorkspace({
               type="button"
               className="map-tool danger"
               title="删除选中的要素"
-              disabled={!selected}
+              disabled={selectedCount === 0}
               onClick={deleteSelected}
             >
               <Trash2 size={15} />

@@ -194,6 +194,14 @@ export function mapClassLabel(kind: string, className: string): string {
 export function mapKindsForGeometry(
   geometry: 'point' | 'line' | 'polygon'
 ): MapKindDefinition[] {
+  if (geometry === 'polygon') {
+    return MAP_KINDS.filter(
+      (definition) =>
+        definition.kind === 'region' ||
+        definition.kind === 'border' ||
+        definition.kind === 'coastline'
+    );
+  }
   return MAP_KINDS.filter((definition) => definition.geometry === geometry);
 }
 

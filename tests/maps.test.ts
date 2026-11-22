@@ -1,7 +1,7 @@
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
 import Polygon from 'ol/geom/Polygon';
-import { geometryIntersectsSelection } from '../src/renderer/src/map/selection';
+import { geometryIntersectsSelection, bufferPolyline } from '../src/renderer/src/map/selection';
 import { describe, expect, it } from 'vitest';
 import {
   MAP_KINDS,
@@ -14,6 +14,7 @@ import {
   mapFeatureMatchesQuery,
   mapFeaturePoint,
   mapFeatureSubMaps,
+  mapKindsForGeometry,
   newMapFeature,
   sortMapFeatures
 } from '../src/shared/maps';
@@ -159,6 +160,26 @@ describe('selection helpers', () => {
       ] as Array<[number, number]>
     ]);
     expect(geometryIntersectsSelection(polygon, rectangle)).toBe(true);
+  });
+
+  it('builds a buffer outline around a brush stroke', () => {
+    const ring = bufferPolyline(
+      [
+        [0, 0],
+        [100, 0]
+      ],
+      10
+    );
+    expect(ring.length).toBeGreaterThan(4);
+    expect(ring[0]).toEqual(ring[ring.length - 1]);
+  });
+
+  it('offers area kinds for polygon selection', () => {
+    expect(mapKindsForGeometry('polygon').map((kind) => kind.kind)).toEqual([
+      'region',
+      'coastline',
+      'border'
+    ]);
   });
 });
 

@@ -133,3 +133,45 @@ export function selectionPolygon(points: Position[]): Position[] {
   }
   return points;
 }
+
+export function bufferPolyline(points: Position[], radius: number): Position[] {
+  if (points.length === 0 || radius <= 0) {
+    return [];
+  }
+  if (points.length === 1) {
+    const [x, y] = points[0]!;
+    const ring: Position[] = [];
+    for (let index = 0; index < 24; index += 1) {
+      const angle = (Math.PI * 2 * index) / 24;
+      ring.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius]);
+    }
+    ring.push(ring[0]!);
+    return ring;
+  }
+  const left: Position[] = [];
+  const right: Position[] = [];
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index]!;
+    const previous = points[Math.max(0, index - 1)]!;
+    const next = points[Math.min(points.length - 1, index + 1)]!;
+    let dx = next[0] - previous[0];
+    let dy = next[1] - previous[1];
+    const length = Math.hypot(dx, dy);
+    if (length < 1e-6) {
+      dx = 1;
+      dy = 0;
+    } else {
+      dx /= length;
+      dy /= length;
+    }
+    const nx = -dy;
+    const ny = dx;
+    left.push([point[0] + nx * radius, point[1] + ny * radius]);
+    right.push([point[0] - nx * radius, point[1] - ny * radius]);
+  }
+  const ring = [...left, ...right.reverse()];
+  if (ring.length > 0) {
+    ring.push(ring[0]!);
+  }
+  return ring;
+}

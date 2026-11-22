@@ -682,6 +682,35 @@
   padding-left: 8px;
 }
 
+.map-selection-mode {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  flex: 0 0 auto;
+}
+
+.map-selection-mode button {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.map-selection-mode button:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.map-selection-mode button.active {
+  background: var(--surface-active-strong);
+  color: var(--accent-strong);
+}
+
 .map-canvas-wrap {
   position: relative;
   flex: 1;
