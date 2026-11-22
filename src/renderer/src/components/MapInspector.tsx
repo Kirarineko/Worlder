@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { MapSummary } from '@shared/types';
 import {
+  MAP_LINE_STYLES,
   mapClassLabel,
   mapKindDefinition,
   mapKindLabel,
@@ -84,6 +85,9 @@ export function MapInspector({
   const canPickIcon =
     selection.kind === 'landmark' &&
     (selection.geometryType === 'Point' || selection.geometryType === 'MultiPoint');
+  const canPickLineStyle =
+    selection.geometryType === 'LineString' ||
+    selection.geometryType === 'MultiLineString';
 
   const filteredIcons = useMemo(() => {
     const query = iconQuery.trim().toLowerCase();
@@ -211,6 +215,24 @@ export function MapInspector({
             </select>
           </label>
         </div>
+
+        {canPickLineStyle && (
+          <label className="map-field">
+            <span className="map-field-label">线型</span>
+            <select
+              className="input"
+              value={selection.lineStyle}
+              onChange={(event) => onUpdate({ lineStyle: event.target.value })}
+            >
+              <option value="">默认</option>
+              {MAP_LINE_STYLES.map((style) => (
+                <option value={style.id} key={style.id}>
+                  {style.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {canPickIcon && (
           <div className="map-icon-field" ref={iconFieldRef}>

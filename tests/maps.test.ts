@@ -11,6 +11,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   MAP_KINDS,
+  MAP_LINE_STYLES,
   emptyFeatureCollection,
   mapClassLabel,
   mapFeatureClassMinZoom,
@@ -21,6 +22,7 @@ import {
   mapFeaturePoint,
   mapFeatureSubMaps,
   mapKindsForGeometry,
+  mapLineStyleDefinition,
   newMapFeature,
   sortMapFeatures
 } from '../src/shared/maps';
@@ -50,6 +52,19 @@ describe('map helpers', () => {
     const other = newMapFeature('contour', { type: 'LineString', coordinates: [[0, 0], [10, 10]] });
     expect(other.properties.kind).toBe('contour');
     expect(MAP_KINDS.map((kind) => kind.kind)).toContain('landmark');
+  });
+
+  it('defines map line styles', () => {
+    expect(MAP_LINE_STYLES.map((style) => style.label)).toEqual([
+      '粗实线',
+      '细实线',
+      '虚线',
+      '点划线',
+      '双点划线',
+      '点线'
+    ]);
+    expect(mapLineStyleDefinition('dashed')).toMatchObject({ width: 2 });
+    expect(mapLineStyleDefinition('missing')).toBeNull();
   });
 
   it('derives labels, points and class zoom limits', () => {

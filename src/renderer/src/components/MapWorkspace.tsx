@@ -84,6 +84,7 @@ import {
   mapFeatureSubMaps,
   mapKindDefinition,
   mapKindLabel,
+  mapLineStyleDefinition,
   newMapFeatureId
 } from '@shared/maps';
 import { MapInspector } from './MapInspector';
@@ -141,28 +142,28 @@ const TOOL_GROUPS: ToolDefinition[][] = [
   ]
 ];
 
-const LINE_DRAW_TOOLS = new Set<MapTool>(['straight', 'freehand', 'polyline']);
+const LINE_DRAW_TOOLS = new Set<MapTool>(['straight', 'freehand']);
 const CUSTOM_TOOLS = new Set<MapTool>([
   'bezier',
+  'polyline',
   'lasso',
   'select-brush',
   'polygon-select'
 ]);
-const CLICK_FINISH_TOOLS = new Set<MapTool>(['bezier', 'polygon-select']);
-const SELECTION_TOOLS = new Set<MapTool>([
-  'lasso',
-  'select-brush',
+const CLICK_ADD_TOOLS = new Set<MapTool>([
+  'bezier',
+  'polyline',
   'polygon-select'
 ]);
 const DRAFT_HINT: Partial<Record<MapTool, string>> = {
   point: '单击放置点要素',
   straight: '单击两次画直线',
   freehand: '按住拖动绘制',
-  bezier: '单击加节点, 拖动调手柄, 双击结束',
-  polyline: '单击加点, 双击结束',
+  bezier: '单击加节点, 拖动调手柄, 回车结束',
+  polyline: '单击加点, 回车结束',
   lasso: '按住拖出套索',
   'select-brush': '按住涂抹选择',
-  'polygon-select': '单击加点, 双击闭合'
+  'polygon-select': '单击加点, 回车闭合'
 };
 
 function flipCoordinates(value: unknown, height: number): unknown {
@@ -281,6 +282,7 @@ function selectionFromFeature(feature: Feature): MapSelection {
     doc: doc ?? '',
     icon: typeof properties.icon === 'string' ? properties.icon : '',
     iconColor: normalizeLandmarkIconColor(properties.iconColor),
+    lineStyle: mapLineStyleDefinition(properties.lineStyle)?.id ?? '',
     labelOffset: label.offset,
     labelMinZoom: label.minZoom,
     labelPriority: label.priority,
@@ -425,27 +427,30 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
     typeof properties.width === 'number' && Number.isFinite(properties.width)
       ? Math.max(0.2, Math.min(24, properties.width))
       : null;
+  const lineStyleDef = mapLineStyleDefinition(properties.lineStyle);
   const baseWidth =
-    customWidth ??
-    (definition.kind === 'road'
-      ? className === 'highway'
-        ? 3.2
-        : className === 'local'
-          ? 1.2
-          : 2
-      : definition.kind === 'air'
-        ? 1.5
-        : definition.kind === 'contour'
-          ? 1.25
-          : definition.kind === 'coastline'
-            ? 1.5
-            : definition.kind === 'river'
-              ? 1.9
-              : definition.kind === 'border'
-                ? 2
-                : 1.8);
-  const dash =
-    definition.kind === 'rail'
+    lineStyleDef?.width ??
+    (customWidth ??
+      (definition.kind === 'road'
+        ? className === 'highway'
+          ? 3.2
+          : className === 'local'
+            ? 1.2
+            : 2
+        : definition.kind === 'air'
+          ? 1.5
+          : definition.kind === 'contour'
+            ? 1.25
+            : definition.kind === 'coastline'
+              ? 1.5
+              : definition.kind === 'river'
+                ? 1.9
+                : definition.kind === 'border'
+                  ? 2
+                  : 1.8));
+  const dash = lineStyleDef
+    ? lineStyleDef.dash ?? undefined
+    : definition.kind === 'rail'
       ? [9, 6]
       : definition.kind === 'air'
         ? [12, 9]
@@ -645,7 +650,6 @@ export function MapWorkspace({
   const handleCustomDownRef = useRef<(event: MapBrowserEvent) => void>(() => undefined);
   const handleCustomMoveRef = useRef<(event: MapBrowserEvent) => void>(() => undefined);
   const handleCustomUpRef = useRef<(event: MapBrowserEvent) => void>(() => undefined);
-  const handleDoubleClickRef = useRef<(event: MapBrowserEvent) => void>(() => undefined);
   const finishDraftRef = useRef<() => void>(() => undefined);
   const cancelDraftRef = useRef<() => void>(() => undefined);
   const toolRef = useRef<MapTool>('select');
@@ -1091,6 +1095,20 @@ export function MapWorkspace({
       }
       return;
     }
+    if (toolValue === 'polyline') {
+      const points = draftPointsRef.current;
+      if (points.length > 1) {
+        const line = new Feature({ geometry: new LineString(points) });
+        line.set('__draft', 'line');
+        source.addFeature(line);
+      }
+      for (const point of points) {
+        const node = new Feature({ geometry: new Point(point) });
+        node.set('__draft', 'node');
+        source.addFeature(node);
+      }
+      return;
+    }
     if (toolValue === 'lasso' || toolValue === 'polygon-select') {
       const points = draftPointsRef.current;
       if (points.length > 1) {
@@ -1163,6 +1181,18 @@ export function MapWorkspace({
     }
     return result;
   }, []);
+
+  const finalizePolyline = useCallback(() => {
+    const points = draftPointsRef.current;
+    if (points.length < 2) {
+      clearDraft();
+      return;
+    }
+    pushHistoryRef.current();
+    const feature = new Feature({ geometry: new LineString(points) });
+    commitLineFeature(feature);
+    clearDraft();
+  }, [clearDraft, commitLineFeature]);
 
   const finalizeBezier = useCallback(() => {
     const nodes = bezierNodesRef.current;
@@ -1265,12 +1295,14 @@ export function MapWorkspace({
     const toolValue = toolRef.current;
     if (toolValue === 'bezier') {
       finalizeBezier();
+    } else if (toolValue === 'polyline') {
+      finalizePolyline();
     } else if (toolValue === 'polygon-select') {
       finalizePolygonSelection(false);
     } else if (drawRef.current) {
       drawRef.current.finishDrawing();
     }
-  }, [finalizeBezier, finalizePolygonSelection]);
+  }, [finalizeBezier, finalizePolygonSelection, finalizePolyline]);
   finishDraftRef.current = finishDraft;
   cancelDraftRef.current = clearDraft;
 
@@ -1289,8 +1321,20 @@ export function MapWorkspace({
       const isDouble =
         last !== null && now - last.time < 320 && distanceSquared(last.pixel, event.pixel) < 36;
       lastClickRef.current = { time: now, pixel: event.pixel };
-      if (isDouble && CLICK_FINISH_TOOLS.has(toolValue)) {
+      if (isDouble && CLICK_ADD_TOOLS.has(toolValue)) {
         return;
+      }
+      const additive = event.originalEvent.shiftKey;
+      if (
+        toolValue === 'polyline' ||
+        toolValue === 'bezier' ||
+        (!additive &&
+          (toolValue === 'lasso' ||
+            toolValue === 'select-brush' ||
+            toolValue === 'polygon-select'))
+      ) {
+        selectFeatures([]);
+        closeCardRef.current();
       }
       if (toolValue === 'lasso' || toolValue === 'select-brush') {
         draftPointsRef.current = [event.coordinate];
@@ -1298,7 +1342,7 @@ export function MapWorkspace({
         updateDraftPreview();
         return;
       }
-      if (toolValue === 'polygon-select') {
+      if (toolValue === 'polygon-select' || toolValue === 'polyline') {
         draftPointsRef.current = [...draftPointsRef.current, event.coordinate];
         customPointerActiveRef.current = true;
         updateDraftPreview();
@@ -1317,7 +1361,7 @@ export function MapWorkspace({
         updateDraftPreview();
       }
     },
-    [updateDraftPreview]
+    [selectFeatures, updateDraftPreview]
   );
   handleCustomDownRef.current = handleCustomDown;
 
@@ -1372,7 +1416,7 @@ export function MapWorkspace({
       if (!customPointerActiveRef.current) {
         return;
       }
-      if (toolValue === 'polygon-select') {
+      if (toolValue === 'polygon-select' || toolValue === 'polyline') {
         return;
       }
       const points = draftPointsRef.current;
@@ -1426,22 +1470,6 @@ export function MapWorkspace({
     [finalizeBrush, finalizeLasso, updateDraftPreview]
   );
   handleCustomUpRef.current = handleCustomUp;
-
-  const handleDoubleClick = useCallback(
-    (event: MapBrowserEvent) => {
-      if (spaceHeldRef.current) {
-        return;
-      }
-      const toolValue = toolRef.current;
-      if (toolValue === 'bezier') {
-        finalizeBezier();
-      } else if (toolValue === 'polygon-select') {
-        finalizePolygonSelection(event.originalEvent.shiftKey);
-      }
-    },
-    [finalizeBezier, finalizePolygonSelection]
-  );
-  handleDoubleClickRef.current = handleDoubleClick;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1595,12 +1623,6 @@ export function MapWorkspace({
       listener: (event: MapBrowserEvent) => void
     ) => void)('pointerup', (event) => {
       handleCustomUpRef.current(event);
-    });
-    (map.on as unknown as (
-      type: 'dblclick',
-      listener: (event: MapBrowserEvent) => void
-    ) => void)('dblclick', (event) => {
-      handleDoubleClickRef.current(event);
     });
     (map.on as unknown as (
       type: 'click',
@@ -2031,6 +2053,9 @@ export function MapWorkspace({
       }
       if (patch.iconColor !== undefined) {
         feature.set('iconColor', normalizeLandmarkIconColor(patch.iconColor));
+      }
+      if (patch.lineStyle !== undefined) {
+        feature.set('lineStyle', mapLineStyleDefinition(patch.lineStyle)?.id ?? '');
       }
       if (
         patch.labelOffset !== undefined ||

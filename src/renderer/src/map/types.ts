@@ -22,6 +22,7 @@ export interface MapSelection {
   doc: string;
   icon: string;
   iconColor: string;
+  lineStyle: string;
   labelOffset: [number, number];
   labelMinZoom: number;
   labelPriority: number;
@@ -36,6 +37,7 @@ export interface MapSelectionPatch {
   doc?: string;
   icon?: string;
   iconColor?: string;
+  lineStyle?: string;
   labelOffset?: [number, number];
   labelMinZoom?: number;
   labelPriority?: number;

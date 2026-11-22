@@ -25,6 +25,30 @@ export interface MapLayerDefinition {
   file: string;
 }
 
+export interface MapLineStyleDefinition {
+  id: string;
+  label: string;
+  width: number;
+  dash: number[] | null;
+}
+
+export const MAP_LINE_STYLES: readonly MapLineStyleDefinition[] = [
+  { id: 'solid-thick', label: '粗实线', width: 3.4, dash: null },
+  { id: 'solid-thin', label: '细实线', width: 1.3, dash: null },
+  { id: 'dashed', label: '虚线', width: 2, dash: [9, 6] },
+  { id: 'dash-dot', label: '点划线', width: 2, dash: [10, 5, 2, 5] },
+  { id: 'dash-dot-dot', label: '双点划线', width: 2, dash: [10, 4, 2, 4, 2, 4] },
+  { id: 'dotted', label: '点线', width: 2, dash: [2, 4] }
+];
+
+const LINE_STYLE_BY_ID = new Map(
+  MAP_LINE_STYLES.map((definition) => [definition.id, definition])
+);
+
+export function mapLineStyleDefinition(id: unknown): MapLineStyleDefinition | null {
+  return typeof id === 'string' ? LINE_STYLE_BY_ID.get(id) ?? null : null;
+}
+
 export const MAP_LAYER_DEFINITIONS: readonly MapLayerDefinition[] = [
   { id: 'cities', label: '城市', type: 'features', file: 'layers/cities.geojson' },
   { id: 'landmarks', label: '地标', type: 'features', file: 'layers/landmarks.geojson' },
