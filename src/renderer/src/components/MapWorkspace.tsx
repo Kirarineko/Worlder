@@ -907,15 +907,36 @@ export function MapWorkspace({
     if (!map) {
       return null;
     }
-    const found = map.forEachFeatureAtPixel(
+    const hits: Feature[] = [];
+    map.forEachFeatureAtPixel(
       pixel,
-      (feature) => feature as Feature,
+      (feature) => {
+        hits.push(feature as Feature);
+      },
       {
         hitTolerance: 6,
         layerFilter: (layer) => layer instanceof VectorLayer
       }
     );
-    return (found as Feature | undefined) ?? null;
+    if (hits.length === 0) {
+      return null;
+    }
+    const rank = (feature: Feature): number => {
+      const type = feature.getGeometry()?.getType();
+      if (type === 'Point' || type === 'MultiPoint') {
+        return 0;
+      }
+      if (type === 'LineString' || type === 'MultiLineString') {
+        return 1;
+      }
+      if (type === 'Polygon' || type === 'MultiPolygon') {
+        return 2;
+      }
+      return 3;
+    };
+    return hits.reduce((best, feature) =>
+      rank(feature) < rank(best) ? feature : best
+    );
   }, []);
 
   const addPointFeature = useCallback(
@@ -1477,12 +1498,13 @@ export function MapWorkspace({
       for (const feature of layer.features) {
         source.addFeature(toOlFeature(feature, layer.id, height));
       }
+      const isPointLayer = layer.id === 'cities' || layer.id === 'landmarks';
       const vectorLayer = new VectorLayer({
         source,
         visible: layer.visible,
         declutter: true,
         style: (feature) => styleForFeature(feature as Feature, view),
-        zIndex: 10 + index
+        zIndex: isPointLayer ? 100 + index : 10 + index
       });
       layerRefs.current.set(layer.id, {
         layer: vectorLayer,
