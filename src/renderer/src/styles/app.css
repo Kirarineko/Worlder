@@ -684,6 +684,21 @@ a {
   color: var(--text-primary);
 }
 
+.tree-row.dragging {
+  opacity: 0.45;
+}
+
+.tree-row.drop-target {
+  background: rgba(10, 132, 255, 0.16);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tree.drop-target-root {
+  border-radius: 6px;
+  background: rgba(10, 132, 255, 0.06);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .tree-chevron {
   width: 13px;
   flex: 0 0 13px;

@@ -16,6 +16,7 @@ interface Props {
   onOpenFile: (path: string) => void;
   onContextMenu: (event: React.MouseEvent, node: FileNode) => void;
   onBlankContextMenu: (event: React.MouseEvent, parentPath: string) => void;
+  onMoveEntry: (path: string, targetParentPath: string) => void;
   onNewFile: (parentPath: string) => void;
   onNewFolder: (parentPath: string) => void;
   onRefresh: () => void;
@@ -50,6 +51,7 @@ export function FileExplorer({
   onOpenFile,
   onContextMenu,
   onBlankContextMenu,
+  onMoveEntry,
   onNewFile,
   onNewFolder,
   onRefresh,
@@ -143,6 +145,8 @@ export function FileExplorer({
           onOpenFile={onOpenFile}
           onContextMenu={onContextMenu}
           onBlankContextMenu={(event) => onBlankContextMenu(event, section.path)}
+          onMoveEntry={onMoveEntry}
+          rootPath={section.path}
         />
       )}
     </div>

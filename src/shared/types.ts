@@ -614,6 +614,11 @@ export interface RenameEntryInput {
   name: string;
 }
 
+export interface MoveEntryInput {
+  path: string;
+  targetParentPath: string;
+}
+
 export interface AppErrorPayload {
   code: string;
   message: string;

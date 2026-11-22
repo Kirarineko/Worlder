@@ -1344,6 +1344,9 @@ export default function App() {
           onOpenFile={(path) => void ws.openFile(path)}
           onContextMenu={openNodeMenu}
           onBlankContextMenu={openBlankMenu}
+          onMoveEntry={(path, targetParentPath) =>
+            void ws.moveEntry(path, targetParentPath)
+          }
           onNewFile={(parentPath) => ws.askCreateEntry(parentPath, 'file')}
           onNewFolder={(parentPath) => ws.askCreateEntry(parentPath, 'directory')}
           onRefresh={() => {

@@ -12,6 +12,7 @@ import type {
   CreateTaxonNoteInput,
   HistoryEra,
   MapFeature,
+  MoveEntryInput,
   PreferencesPatch,
   RenameEntryInput,
   RenameMapInput,
@@ -422,6 +423,15 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       name: requireString(value.name, 'name')
     };
     return workspace.world.renameEntry(entry);
+  });
+
+  register(IPC.moveEntry, async (input) => {
+    const value = requireObject(input, 'input');
+    const entry: MoveEntryInput = {
+      path: requireString(value.path, 'path'),
+      targetParentPath: requireString(value.targetParentPath, 'targetParentPath')
+    };
+    return workspace.world.moveEntry(entry);
   });
 
   register(IPC.deleteEntry, async (path) =>

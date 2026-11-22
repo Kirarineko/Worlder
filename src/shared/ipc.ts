@@ -27,6 +27,7 @@ export const IPC = {
   writeFile: 'world:write-file',
   createEntry: 'world:create-entry',
   renameEntry: 'world:rename-entry',
+  moveEntry: 'world:move-entry',
   deleteEntry: 'world:delete-entry',
   revealEntry: 'world:reveal-entry',
   openExternal: 'world:open-external',

@@ -34,6 +34,7 @@ import {
 } from '../shared/history';
 import { SECTION_IMPLEMENTED } from '../shared/ipc';
 import {
+  basenameWorldPath,
   dirnameWorldPath,
   normalizeWorldPath,
   resolveWithin,
@@ -64,6 +65,7 @@ import type {
   HistorySnapshot,
   MapDetail,
   MapSnapshot,
+  MoveEntryInput,
   PickMapImageResult,
   RenameEntryInput,
   RenameMapInput,
@@ -2046,6 +2048,43 @@ export class WorldService {
     this.assertInside(this.root, targetAbs);
     if (existsSync(targetAbs)) {
       throw new AppError('ENTRY_EXISTS', '同名文件或目录已存在');
+    }
+    await rename(abs, targetAbs);
+    return { path: toPosixPath(targetRel) };
+  }
+
+  async moveEntry(input: MoveEntryInput): Promise<{ path: string }> {
+    const rel = normalizeWorldPath(input.path);
+    const section = this.sectionByPath(rel);
+    if (rel === section.path) {
+      throw new AppError('PROTECTED_PATH', '不能移动板块目录');
+    }
+    const targetParentRel = normalizeWorldPath(input.targetParentPath);
+    const targetSection = this.sectionByPath(targetParentRel);
+    if (targetSection.id !== section.id) {
+      throw new AppError('MOVE_ACROSS_SECTIONS', '不能跨板块移动文件');
+    }
+    const abs = await this.assertRealPathInside(this.absWorldPath(rel), true);
+    const targetParentAbs = await this.assertRealPathInside(
+      this.absWorldPath(targetParentRel),
+      true
+    );
+    const targetParentInfo = await stat(targetParentAbs);
+    if (!targetParentInfo.isDirectory()) {
+      throw new AppError('NOT_A_DIRECTORY', '目标路径不是目录');
+    }
+    if (isWithin(abs, targetParentAbs)) {
+      throw new AppError('MOVE_INTO_SELF', '不能移动到自身或子目录');
+    }
+    if (dirnameWorldPath(rel) === targetParentRel) {
+      return { path: rel };
+    }
+    const name = basenameWorldPath(rel);
+    const targetRel = `${targetParentRel}/${name}`;
+    const targetAbs = join(targetParentAbs, name);
+    this.assertInside(this.root, targetAbs);
+    if (existsSync(targetAbs)) {
+      throw new AppError('ENTRY_EXISTS', '目标目录已有同名文件或目录');
     }
     await rename(abs, targetAbs);
     return { path: toPosixPath(targetRel) };

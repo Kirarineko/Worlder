@@ -47,6 +47,7 @@ const api: WorlderApi = {
   writeFile: (path, content) => invoke(IPC.writeFile, path, content),
   createEntry: (input) => invoke(IPC.createEntry, input),
   renameEntry: (input) => invoke(IPC.renameEntry, input),
+  moveEntry: (input) => invoke(IPC.moveEntry, input),
   deleteEntry: (path) => invoke(IPC.deleteEntry, path),
   revealEntry: (path) => invoke(IPC.revealEntry, path),
   openExternal: (path) => invoke(IPC.openExternal, path),

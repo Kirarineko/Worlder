@@ -1684,6 +1684,48 @@ export function useWorkspace() {
     ]
   );
 
+  const moveEntry = useCallback(
+    async (path: string, targetParentPath: string) => {
+      if (!(await flushWorkspace())) {
+        return;
+      }
+      try {
+        const result = await window.worlder.moveEntry({ path, targetParentPath });
+        updateEntryTitleInTabs(path, result.path, basenameWorldPath(result.path));
+        setSelectedPath(result.path);
+        setExpanded((prev) => {
+          const next = new Set<string>();
+          for (const item of prev) {
+            if (item === path || item.startsWith(`${path}/`)) {
+              next.add(`${result.path}${item.slice(path.length)}`);
+            } else {
+              next.add(item);
+            }
+          }
+          next.add(targetParentPath);
+          return next;
+        });
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await refreshCurrentEntries();
+        await refreshWorldInfo();
+        pushToast('已移动', 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [
+      flushWorkspace,
+      loadTree,
+      pushToast,
+      refreshCurrentEntries,
+      refreshWorldInfo,
+      updateEntryTitleInTabs
+    ]
+  );
+
   const deleteEntry = useCallback(
     async (path: string) => {
       if (!(await flushWorkspace())) {
@@ -2428,6 +2470,7 @@ export function useWorkspace() {
     createHistoryEvent,
     openCalendar,
     renameEntry,
+    moveEntry,
     deleteEntry,
     askCreateEntry,
     askCreateSectionEntry,

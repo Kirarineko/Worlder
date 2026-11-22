@@ -711,6 +711,73 @@ describe('WorldService', () => {
     expect((await service.listTree('sec_basic')).some((node) => node.name === '改名.md')).toBe(false);
   });
 
+  it('moves files and directories within a section', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const folder = await service.createEntry({
+      parentPath: '基础',
+      name: '资料',
+      kind: 'directory'
+    });
+    const nested = await service.createEntry({
+      parentPath: folder.path,
+      name: '子目录',
+      kind: 'directory'
+    });
+    const file = await service.createEntry({
+      parentPath: '基础',
+      name: '条目.md',
+      kind: 'file'
+    });
+    const archive = await service.createEntry({
+      parentPath: '基础',
+      name: '归档',
+      kind: 'directory'
+    });
+
+    const movedFile = await service.moveEntry({
+      path: file.path,
+      targetParentPath: nested.path
+    });
+    expect(movedFile.path).toBe('基础/资料/子目录/条目.md');
+    expect(existsSync(join(root, '基础', '资料', '子目录', '条目.md'))).toBe(true);
+    expect(existsSync(join(root, '基础', '条目.md'))).toBe(false);
+
+    const movedFolder = await service.moveEntry({
+      path: folder.path,
+      targetParentPath: archive.path
+    });
+    expect(movedFolder.path).toBe('基础/归档/资料');
+    expect(existsSync(join(root, '基础', '归档', '资料', '子目录', '条目.md'))).toBe(true);
+
+    await expect(
+      service.moveEntry({
+        path: movedFolder.path,
+        targetParentPath: '基础/归档/资料/子目录'
+      })
+    ).rejects.toThrow();
+    await expect(
+      service.moveEntry({ path: movedFolder.path, targetParentPath: 'Character' })
+    ).rejects.toThrow();
+    await expect(
+      service.moveEntry({ path: '基础', targetParentPath: '基础/归档' })
+    ).rejects.toThrow();
+
+    await service.createEntry({
+      parentPath: '基础/归档',
+      name: '条目.md',
+      kind: 'file'
+    });
+    await expect(
+      service.moveEntry({
+        path: '基础/归档/资料/子目录/条目.md',
+        targetParentPath: '基础/归档'
+      })
+    ).rejects.toThrow();
+  });
+
   it('searches across section files', async () => {
     const root = await makeRoot();
     const service = new WorldService();

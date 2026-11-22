@@ -25,6 +25,7 @@ import type {
   HistorySnapshot,
   MapDetail,
   MapSnapshot,
+  MoveEntryInput,
   PickMapImageResult,
   RenameEntryInput,
   RenameMapInput,
@@ -69,6 +70,7 @@ export interface WorlderApi {
   writeFile(path: string, content: string): Promise<{ mtime: number }>;
   createEntry(input: CreateEntryInput): Promise<{ path: string }>;
   renameEntry(input: RenameEntryInput): Promise<{ path: string }>;
+  moveEntry(input: MoveEntryInput): Promise<{ path: string }>;
   deleteEntry(path: string): Promise<void>;
   revealEntry(path: string): Promise<void>;
   openExternal(path: string): Promise<void>;

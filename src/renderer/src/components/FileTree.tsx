@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { FileNode } from '@shared/types';
+import { dirnameWorldPath } from '@shared/paths';
 
 function iconFor(node: FileNode, expanded: boolean): LucideIcon {
   if (node.kind === 'directory') {
@@ -43,11 +44,25 @@ interface Props {
   onOpenFile: (path: string) => void;
   onContextMenu: (event: React.MouseEvent, node: FileNode) => void;
   onBlankContextMenu: (event: React.MouseEvent) => void;
+  onMoveEntry?: (path: string, targetParentPath: string) => void;
+  rootPath?: string;
 }
 
-interface RowProps extends Omit<Props, 'nodes' | 'onBlankContextMenu'> {
+interface TreeDragHandlers {
+  draggingPath: string | null;
+  dropTarget: string | null;
+  onDragStart: (event: React.DragEvent<HTMLButtonElement>, node: FileNode) => void;
+  onDragEnd: () => void;
+  onDragOver: (event: React.DragEvent<HTMLButtonElement>, node: FileNode) => void;
+  onDragLeave: (event: React.DragEvent<HTMLButtonElement>, node: FileNode) => void;
+  onDrop: (event: React.DragEvent<HTMLButtonElement>, node: FileNode) => void;
+}
+
+interface RowProps
+  extends Omit<Props, 'nodes' | 'onBlankContextMenu' | 'onMoveEntry' | 'rootPath'> {
   node: FileNode;
   depth: number;
+  drag: TreeDragHandlers | null;
 }
 
 function TreeRow({
@@ -59,7 +74,8 @@ function TreeRow({
   onToggleDirectory,
   onSelectPath,
   onOpenFile,
-  onContextMenu
+  onContextMenu,
+  drag
 }: RowProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isOpen = expanded.has(node.path);
@@ -119,13 +135,16 @@ function TreeRow({
     <div ref={containerRef} role="none">
       <button
         type="button"
-        className={`tree-row ${selected ? 'selected' : ''} ${active ? 'active' : ''}`}
+        className={`tree-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${
+          drag?.draggingPath === node.path ? 'dragging' : ''
+        } ${drag?.dropTarget === node.path ? 'drop-target' : ''}`}
         style={{ paddingLeft: 6 + depth * 14 }}
         role="treeitem"
         aria-expanded={node.kind === 'directory' ? isOpen : undefined}
         aria-selected={active}
         data-tree-row="true"
         title={node.path}
+        draggable={drag ? true : undefined}
         onClick={() => {
           onSelectPath(node.path);
           if (node.kind === 'directory') {
@@ -136,6 +155,11 @@ function TreeRow({
         }}
         onKeyDown={handleKeyDown}
         onContextMenu={(event) => onContextMenu(event, node)}
+        onDragStart={drag ? (event) => drag.onDragStart(event, node) : undefined}
+        onDragEnd={drag?.onDragEnd}
+        onDragOver={drag ? (event) => drag.onDragOver(event, node) : undefined}
+        onDragLeave={drag ? (event) => drag.onDragLeave(event, node) : undefined}
+        onDrop={drag ? (event) => drag.onDrop(event, node) : undefined}
       >
         {node.kind === 'directory' ? (
           isOpen ? (
@@ -163,6 +187,7 @@ function TreeRow({
               onSelectPath={onSelectPath}
               onOpenFile={onOpenFile}
               onContextMenu={onContextMenu}
+              drag={drag}
             />
           ))}
         </div>
@@ -170,6 +195,8 @@ function TreeRow({
     </div>
   );
 }
+
+const DRAG_TYPE = 'application/x-worlder-path';
 
 export function FileTree({
   nodes,
@@ -180,11 +207,143 @@ export function FileTree({
   onSelectPath,
   onOpenFile,
   onContextMenu,
-  onBlankContextMenu
+  onBlankContextMenu,
+  onMoveEntry,
+  rootPath
 }: Props) {
+  const dragPathRef = useRef<string | null>(null);
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  const clearDrag = () => {
+    dragPathRef.current = null;
+    setDraggingPath(null);
+    setDropTarget(null);
+  };
+
+  const canDropInto = (target: string): boolean => {
+    const source = dragPathRef.current;
+    if (!source || source === target) {
+      return false;
+    }
+    if (target.startsWith(`${source}/`)) {
+      return false;
+    }
+    return dirnameWorldPath(source) !== target;
+  };
+
+  const handleDragStart = (
+    event: React.DragEvent<HTMLButtonElement>,
+    node: FileNode
+  ) => {
+    dragPathRef.current = node.path;
+    setDraggingPath(node.path);
+    setDropTarget(null);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(DRAG_TYPE, node.path);
+    event.dataTransfer.setData('text/plain', node.path);
+  };
+
+  const handleRowDragOver = (
+    event: React.DragEvent<HTMLButtonElement>,
+    node: FileNode
+  ) => {
+    if (!dragPathRef.current) {
+      return;
+    }
+    event.stopPropagation();
+    if (node.kind !== 'directory' || !canDropInto(node.path)) {
+      event.dataTransfer.dropEffect = 'none';
+      setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget(node.path);
+  };
+
+  const handleRowDragLeave = (
+    event: React.DragEvent<HTMLButtonElement>,
+    node: FileNode
+  ) => {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !event.currentTarget.contains(related)) {
+      setDropTarget((prev) => (prev === node.path ? null : prev));
+    }
+  };
+
+  const handleRowDrop = (
+    event: React.DragEvent<HTMLButtonElement>,
+    node: FileNode
+  ) => {
+    const source = dragPathRef.current;
+    if (!source) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (node.kind === 'directory' && canDropInto(node.path)) {
+      onMoveEntry?.(source, node.path);
+    }
+    clearDrag();
+  };
+
+  const handleRootDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!dragPathRef.current || !rootPath) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest('.tree-row')) {
+      return;
+    }
+    if (!canDropInto(rootPath)) {
+      event.dataTransfer.dropEffect = 'none';
+      setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget(rootPath);
+  };
+
+  const handleRootDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    const source = dragPathRef.current;
+    if (!source || !rootPath) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest('.tree-row')) {
+      return;
+    }
+    event.preventDefault();
+    if (canDropInto(rootPath)) {
+      onMoveEntry?.(source, rootPath);
+    }
+    clearDrag();
+  };
+
+  const handleTreeDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !event.currentTarget.contains(related)) {
+      setDropTarget(null);
+    }
+  };
+
+  const drag: TreeDragHandlers | null = onMoveEntry
+    ? {
+        draggingPath,
+        dropTarget,
+        onDragStart: handleDragStart,
+        onDragEnd: clearDrag,
+        onDragOver: handleRowDragOver,
+        onDragLeave: handleRowDragLeave,
+        onDrop: handleRowDrop
+      }
+    : null;
+
   return (
     <div
-      className="tree"
+      className={`tree${rootPath && dropTarget === rootPath ? ' drop-target-root' : ''}`}
       role="tree"
       aria-label="文件"
       onContextMenu={(event) => {
@@ -192,6 +351,9 @@ export function FileTree({
           onBlankContextMenu(event);
         }
       }}
+      onDragOver={handleRootDragOver}
+      onDragLeave={handleTreeDragLeave}
+      onDrop={handleRootDrop}
     >
       {nodes.map((node) => (
         <TreeRow
@@ -205,6 +367,7 @@ export function FileTree({
           onSelectPath={onSelectPath}
           onOpenFile={onOpenFile}
           onContextMenu={onContextMenu}
+          drag={drag}
         />
       ))}
       <div className="tree-blank" onContextMenu={onBlankContextMenu} />
