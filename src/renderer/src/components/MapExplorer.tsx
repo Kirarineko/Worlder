@@ -7,6 +7,7 @@ import {
   EyeOff,
   Layers,
   Map as MapIcon,
+  Pin,
   Plus,
   RefreshCw,
   Search,
@@ -114,11 +115,11 @@ export function MapExplorer({
       (layer) => layer.id !== 'contours' || layer.features.length > 0
     ) ?? [];
 
-  const renderMapRow = (map: MapSummary, primary = false) => (
+  const renderMapRow = (map: MapSummary, primary = false, pinned = false) => (
     <div
       className={`map-row${activeSlug === map.slug ? ' active' : ''}${
         map.error ? ' has-error' : ''
-      }${primary ? ' primary' : ''}`}
+      }${primary ? ' primary' : ''}${pinned ? ' pinned' : ''}`}
       key={map.slug}
     >
       <button
@@ -140,6 +141,11 @@ export function MapExplorer({
           </span>
         </span>
         {primary && <span className="map-primary-badge">主地图</span>}
+        {pinned && (
+          <span className="map-row-pin" title="已置顶">
+            <Pin size={12} />
+          </span>
+        )}
         {map.error && (
           <span className="map-row-warning">
             <AlertTriangle size={12} />
@@ -147,22 +153,6 @@ export function MapExplorer({
         )}
       </button>
     </div>
-  );
-
-  const renderPinnedCard = (map: MapSummary) => (
-    <button
-      type="button"
-      className={`map-pinned-card${activeSlug === map.slug ? ' active' : ''}${
-        map.error ? ' has-error' : ''
-      }`}
-      key={map.slug}
-      title={map.error ?? map.title}
-      onClick={() => onSelectMap(map.slug)}
-      onContextMenu={(event) => onMapMenu(event, map)}
-    >
-      <MapThumb map={map} />
-      <span className="map-pinned-title">{map.title}</span>
-    </button>
   );
 
   return (
@@ -264,18 +254,7 @@ export function MapExplorer({
 
         {primaryMap && <div className="map-section-divider" />}
 
-        {pinnedMaps.length > 0 && (
-          <div className="map-pinned-section">
-            <div className="map-section-label">置顶</div>
-            <div className="map-pinned-row">{pinnedMaps.map(renderPinnedCard)}</div>
-          </div>
-        )}
-
-        {pinnedMaps.length > 0 && <div className="map-section-divider" />}
-
-        {(primaryMap || pinnedMaps.length > 0) && restMaps.length > 0 && (
-          <div className="map-section-label">全部地图</div>
-        )}
+        {pinnedMaps.map((map) => renderMapRow(map, false, true))}
 
         {restMaps.map((map) => renderMapRow(map))}
       </div>

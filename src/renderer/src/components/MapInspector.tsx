@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Crosshair,
   ExternalLink,
   FileText,
   Link2,
   Plus,
+  Search,
   Trash2,
   X
 } from 'lucide-react';
@@ -16,6 +18,17 @@ import {
   mapKindsForGeometry,
   type MapSubMapLink
 } from '@shared/maps';
+import {
+  LANDMARK_ICON_GROUPS,
+  LANDMARK_ICONS,
+  LANDMARK_ICON_LIST,
+  type LandmarkIconDefinition
+} from '../map/landmark-icons';
+import {
+  landmarkIconMarkup,
+  landmarkIconName,
+  normalizeLandmarkIconColor
+} from '../map/icons';
 import type { MapSelection, MapSelectionPatch } from '../map/types';
 
 interface Props {
@@ -64,6 +77,43 @@ export function MapInspector({
     return values;
   }, [definition, selection.className]);
   const [subMapDraft, setSubMapDraft] = useState('');
+  const [iconOpen, setIconOpen] = useState(false);
+  const [iconQuery, setIconQuery] = useState('');
+  const iconFieldRef = useRef<HTMLDivElement>(null);
+  const iconColor = normalizeLandmarkIconColor(selection.iconColor);
+  const canPickIcon =
+    selection.kind === 'landmark' &&
+    (selection.geometryType === 'Point' || selection.geometryType === 'MultiPoint');
+
+  const filteredIcons = useMemo(() => {
+    const query = iconQuery.trim().toLowerCase();
+    if (!query) {
+      return LANDMARK_ICON_LIST;
+    }
+    return LANDMARK_ICON_LIST.filter(
+      (icon) =>
+        icon.id.toLowerCase().includes(query) ||
+        icon.name.toLowerCase().includes(query)
+    );
+  }, [iconQuery]);
+
+  useEffect(() => {
+    setIconOpen(false);
+    setIconQuery('');
+  }, [selection.id]);
+
+  useEffect(() => {
+    if (!iconOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!iconFieldRef.current?.contains(event.target as Node)) {
+        setIconOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [iconOpen]);
 
   useEffect(() => {
     setSubMapDraft('');
@@ -91,6 +141,25 @@ export function MapInspector({
     onUpdate({ subMaps: next });
     setSubMapDraft('');
   };
+
+  const renderIconChoice = (icon: { id: string; name: string }) => (
+    <button
+      type="button"
+      className={`map-icon-choice${selection.icon === icon.id ? ' active' : ''}`}
+      title={`${icon.name} (${icon.id})`}
+      key={icon.id}
+      onClick={() => {
+        onUpdate({ icon: icon.id });
+        setIconOpen(false);
+      }}
+    >
+      <span
+        dangerouslySetInnerHTML={{
+          __html: landmarkIconMarkup(icon.id, iconColor, 20)
+        }}
+      />
+    </button>
+  );
 
   return (
     <aside className="map-inspector">
@@ -142,6 +211,94 @@ export function MapInspector({
             </select>
           </label>
         </div>
+
+        {canPickIcon && (
+          <div className="map-icon-field" ref={iconFieldRef}>
+            <span className="map-field-label">图标</span>
+            <button
+              type="button"
+              className={`map-icon-trigger${iconOpen ? ' active' : ''}`}
+              onClick={() => setIconOpen((value) => !value)}
+            >
+              <span className="map-icon-preview">
+                {selection.icon ? (
+                  <span
+                    dangerouslySetInnerHTML={{
+                      __html: landmarkIconMarkup(selection.icon, iconColor, 18)
+                    }}
+                  />
+                ) : (
+                  <span className="map-icon-placeholder">?</span>
+                )}
+              </span>
+              <span className="map-icon-trigger-label">
+                {selection.icon ? landmarkIconName(selection.icon) : '选择图标'}
+              </span>
+              <ChevronDown size={13} />
+            </button>
+
+            {iconOpen && (
+              <div className="map-icon-picker">
+                <div className="map-icon-search">
+                  <Search size={12} />
+                  <input
+                    value={iconQuery}
+                    placeholder="搜索图标"
+                    autoFocus
+                    onChange={(event) => setIconQuery(event.target.value)}
+                  />
+                </div>
+                {iconQuery.trim() ? (
+                  <div className="map-icon-grid">
+                    {filteredIcons.map(renderIconChoice)}
+                    {filteredIcons.length === 0 && (
+                      <span className="map-icon-empty">没有匹配的图标</span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="map-icon-groups">
+                    {LANDMARK_ICON_GROUPS.map((group) => {
+                      const icons = group.iconIds
+                        .map((id) => LANDMARK_ICONS[id])
+                        .filter((icon): icon is LandmarkIconDefinition => Boolean(icon));
+                      if (icons.length === 0) {
+                        return null;
+                      }
+                      return (
+                        <div className="map-icon-group" key={group.id}>
+                          <div className="map-icon-group-title">{group.label}</div>
+                          <div className="map-icon-grid">
+                            {icons.map(renderIconChoice)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="map-icon-color-row">
+                  <span>图标颜色</span>
+                  <input
+                    type="color"
+                    value={iconColor}
+                    onChange={(event) =>
+                      onUpdate({ iconColor: event.target.value })
+                    }
+                  />
+                  <code>{iconColor}</code>
+                  {selection.icon && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => onUpdate({ icon: '' })}
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="map-inspector-section">
           <div className="map-section-head">

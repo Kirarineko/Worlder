@@ -2,6 +2,12 @@ import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
 import Polygon from 'ol/geom/Polygon';
 import { geometryIntersectsSelection, bufferPolyline } from '../src/renderer/src/map/selection';
+import {
+  landmarkIconDataUrl,
+  landmarkIconMarkup,
+  landmarkIconName,
+  normalizeLandmarkIconColor
+} from '../src/renderer/src/map/icons';
 import { describe, expect, it } from 'vitest';
 import {
   MAP_KINDS,
@@ -180,6 +186,19 @@ describe('selection helpers', () => {
       'coastline',
       'border'
     ]);
+  });
+});
+
+describe('landmark icons', () => {
+  it('renders a colored svg and falls back to the default color', () => {
+    const markup = landmarkIconMarkup('castle', '#ff453a');
+    expect(markup).toContain('stroke="#ff453a"');
+    expect(markup).toContain('<path');
+    expect(landmarkIconName('castle')).toBe('Castle');
+    expect(normalizeLandmarkIconColor('bad')).toBe('#64d2ff');
+    expect(decodeURIComponent(landmarkIconDataUrl('castle', '#ff453a'))).toContain(
+      'stroke="#ff453a"'
+    );
   });
 });
 

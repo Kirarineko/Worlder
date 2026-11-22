@@ -55,6 +55,7 @@ import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import {
   Circle as CircleStyle,
   Fill,
+  Icon,
   RegularShape,
   Stroke,
   Style,
@@ -87,6 +88,7 @@ import {
 import { MapInspector } from './MapInspector';
 import { registerFlushHandler } from '../state/saveRegistry';
 import { sampleBezier, type BezierDraftNode } from '../map/bezier';
+import { landmarkIconDataUrl, normalizeLandmarkIconColor } from '../map/icons';
 import { geometryIntersectsSelection, selectionPolygon, bufferPolyline } from '../map/selection';
 import type { MapSelection, MapSelectionPatch, MapTool } from '../map/types';
 
@@ -275,6 +277,8 @@ function selectionFromFeature(feature: Feature): MapSelection {
         : definition.defaultClass,
     name: typeof properties.name === 'string' ? properties.name : '',
     doc: doc ?? '',
+    icon: typeof properties.icon === 'string' ? properties.icon : '',
+    iconColor: normalizeLandmarkIconColor(properties.iconColor),
     labelOffset: label.offset,
     labelMinZoom: label.minZoom,
     labelPriority: label.priority,
@@ -352,6 +356,12 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
             : { color: '#ff453a', radius: 4.6, ring: false };
     const radius = isCity ? cityVisual.radius : 4.8;
     const size = radius * dim;
+    const iconId =
+      !isCity && typeof properties.icon === 'string' ? properties.icon : '';
+    const iconUrl = iconId
+      ? landmarkIconDataUrl(iconId, normalizeLandmarkIconColor(properties.iconColor))
+      : '';
+    const iconScale = dim * 0.62;
     if (isCity && cityVisual.ring) {
       styles.push(
         new Style({
@@ -364,11 +374,11 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
         })
       );
     }
-    if (selected || card) {
+    if ((selected || card) && !iconUrl) {
       styles.push(
         new Style({
           image: new CircleStyle({
-            radius: size + (isCity && cityVisual.ring ? 7.6 : 4.5),
+            radius: isCity && cityVisual.ring ? size + 7.6 : size + 4.5,
             stroke: new Stroke({ color: ringColor, width: 2 }),
             declutterMode: 'none'
           }),
@@ -383,14 +393,21 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
           stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.2 }),
           declutterMode: 'none'
         })
-      : new RegularShape({
-          points: 4,
-          radius: size + 1,
-          angle: Math.PI / 4,
-          fill: new Fill({ color: definition.color }),
-          stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.1 }),
-          declutterMode: 'none'
-        });
+      : iconUrl
+        ? new Icon({
+            src: iconUrl,
+            scale: iconScale,
+            anchor: [0.5, 0.5],
+            declutterMode: 'none'
+          })
+        : new RegularShape({
+            points: 4,
+            radius: size + 1,
+            angle: Math.PI / 4,
+            fill: new Fill({ color: definition.color }),
+            stroke: new Stroke({ color: 'rgba(20, 20, 22, 0.9)', width: 1.1 }),
+            declutterMode: 'none'
+          });
     styles.push(new Style({ image, zIndex: 20 }));
     if (text) {
       styles.push(new Style({ text, zIndex: 100 + label.priority }));
@@ -1983,6 +2000,12 @@ export function MapWorkspace({
       }
       if (patch.doc !== undefined) {
         feature.set('doc', patch.doc);
+      }
+      if (patch.icon !== undefined) {
+        feature.set('icon', patch.icon);
+      }
+      if (patch.iconColor !== undefined) {
+        feature.set('iconColor', normalizeLandmarkIconColor(patch.iconColor));
       }
       if (
         patch.labelOffset !== undefined ||

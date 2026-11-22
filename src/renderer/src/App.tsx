@@ -544,24 +544,7 @@ export default function App() {
           onSelect: () => void ws.selectMap(section.id, map.slug)
         }
       ];
-      if (isPrimary) {
-        primary.push({
-          label: '取消主地图',
-          icon: MapIcon,
-          onSelect: () =>
-            void ws.updateMapOrganization(section.id, null, pinnedMapIds)
-        });
-      } else {
-        primary.push({
-          label: '设置为主地图',
-          icon: MapIcon,
-          onSelect: () =>
-            void ws.updateMapOrganization(
-              section.id,
-              map.id,
-              pinnedMapIds.filter((id) => id !== map.id)
-            )
-        });
+      if (!isPrimary) {
         primary.push({
           label: isPinned ? '取消置顶' : '置顶',
           icon: isPinned ? PinOff : Pin,
@@ -588,27 +571,47 @@ export default function App() {
           onSelect: () => ws.askDeleteEntry(map.path, map.title, true)
         }
       );
+      const secondary: ContextMenuModel['primary'] = [
+        {
+          label: '复制路径',
+          icon: Copy,
+          onSelect: () => void copyText(map.path)
+        },
+        {
+          label: '在系统中显示',
+          icon: FolderOpen,
+          onSelect: () => revealEntry(map.path)
+        },
+        {
+          label: '刷新',
+          icon: RefreshCw,
+          onSelect: () => void ws.loadMaps(section.id)
+        }
+      ];
+      if (isPrimary) {
+        secondary.push({
+          label: '取消主地图',
+          icon: MapIcon,
+          onSelect: () =>
+            void ws.updateMapOrganization(section.id, null, pinnedMapIds)
+        });
+      } else {
+        secondary.push({
+          label: '设置为主地图',
+          icon: MapIcon,
+          onSelect: () =>
+            void ws.updateMapOrganization(
+              section.id,
+              map.id,
+              pinnedMapIds.filter((id) => id !== map.id)
+            )
+        });
+      }
       setContextMenu({
         x: event.clientX,
         y: event.clientY,
         primary,
-        secondary: [
-          {
-            label: '复制路径',
-            icon: Copy,
-            onSelect: () => void copyText(map.path)
-          },
-          {
-            label: '在系统中显示',
-            icon: FolderOpen,
-            onSelect: () => revealEntry(map.path)
-          },
-          {
-            label: '刷新',
-            icon: RefreshCw,
-            onSelect: () => void ws.loadMaps(section.id)
-          }
-        ]
+        secondary
       });
     },
     [copyText, revealEntry, section, ws]
