@@ -44,6 +44,9 @@ function countLabel(section: WorldInfo['sections'][number]): string {
   if (section.preset === 'creature') {
     return `${section.entryCount} 个物种`;
   }
+  if (section.preset === 'map') {
+    return `${section.entryCount} 张地图`;
+  }
   return `${section.entryCount} 个文件`;
 }
 

@@ -15,6 +15,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
+  Map as MapIcon,
   PencilLine,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,7 @@ import type {
   GitChange,
   GitCommit,
   HistoryEvent,
+  MapSummary,
   SectionEntry
 } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
@@ -47,6 +49,10 @@ import { GitPanel } from './components/GitPanel';
 import { HistoryCalendarView } from './components/HistoryCalendarView';
 import { HistoryExplorer } from './components/HistoryExplorer';
 import { HomeView } from './components/HomeView';
+import { MapDialog } from './components/MapDialog';
+import { MapExplorer } from './components/MapExplorer';
+import { MapOverview } from './components/MapOverview';
+import { MapWorkspace } from './components/MapWorkspace';
 import { SearchPanel } from './components/SearchPanel';
 import { SectionEntriesExplorer } from './components/SectionEntriesExplorer';
 import { SettingsView } from './components/SettingsView';
@@ -517,6 +523,56 @@ export default function App() {
     [section, ws]
   );
 
+  const openMapMenu = useCallback(
+    (event: React.MouseEvent, map: MapSummary) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!section || section.preset !== 'map') {
+        return;
+      }
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primary: [
+          {
+            label: '打开地图',
+            icon: MapIcon,
+            onSelect: () => void ws.selectMap(section.id, map.slug)
+          },
+          {
+            label: '重命名',
+            icon: PencilLine,
+            onSelect: () => ws.askRenameMap(section, map)
+          },
+          {
+            label: '删除地图',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => ws.askDeleteEntry(map.path, map.title, true)
+          }
+        ],
+        secondary: [
+          {
+            label: '复制路径',
+            icon: Copy,
+            onSelect: () => void copyText(map.path)
+          },
+          {
+            label: '在系统中显示',
+            icon: FolderOpen,
+            onSelect: () => revealEntry(map.path)
+          },
+          {
+            label: '刷新',
+            icon: RefreshCw,
+            onSelect: () => void ws.loadMaps(section.id)
+          }
+        ]
+      });
+    },
+    [copyText, revealEntry, section, ws]
+  );
+
   const openHistoryEventMenu = useCallback(
     (event: React.MouseEvent, historyEvent: HistoryEvent) => {
       event.preventDefault();
@@ -850,6 +906,8 @@ export default function App() {
               ws.openCalendar(section);
             } else if (section.preset === 'creature') {
               void ws.askCreateCreature(section);
+            } else if (section.preset === 'map') {
+              ws.askCreateMap(section);
             } else {
               ws.askCreateEntry(section.path, 'file');
             }
@@ -858,6 +916,58 @@ export default function App() {
           onOpenSettings={ws.openSettings}
           onOpenWorld={ws.openWorld}
           onRevealWorld={revealWorld}
+        />
+      );
+    }
+    if (section?.preset === 'map') {
+      const map = ws.activeMap;
+      if (map) {
+        return (
+          <MapWorkspace
+            key={`${map.id}:${ws.mapRevision}`}
+            detail={map}
+            maps={ws.mapSnapshot?.maps ?? []}
+            saving={ws.mapSaving}
+            updatedAt={ws.mapUpdatedAt}
+            onSaveLayer={(layerId, features) =>
+              ws.saveMapLayer(section.id, map.slug, layerId, features)
+            }
+            onOpenDoc={(path) => void ws.openFile(path)}
+            onOpenMap={(slug) => void ws.selectMap(section.id, slug)}
+            onRefresh={() => void ws.reloadActiveMap()}
+            onToast={ws.pushToast}
+          />
+        );
+      }
+      if (ws.activeMapSlug && ws.mapDetailLoading) {
+        return (
+          <div className="workspace-empty">
+            <span className="spinner" />
+            <h2>正在打开地图</h2>
+            <p>读取底图和图层数据。</p>
+          </div>
+        );
+      }
+      if (ws.activeMapSlug && ws.mapDetailError) {
+        return (
+          <EmptyWorkspace
+            title="无法打开地图"
+            description={ws.mapDetailError}
+            actionLabel="重试"
+            onAction={() => void ws.reloadActiveMap()}
+          />
+        );
+      }
+      return (
+        <MapOverview
+          section={section}
+          snapshot={ws.mapSnapshot}
+          loading={ws.mapLoading}
+          error={ws.mapError}
+          onCreateMap={() => ws.askCreateMap(section)}
+          onOpenMap={(slug) => void ws.selectMap(section.id, slug)}
+          onRefresh={() => void ws.loadMaps(section.id)}
+          onMapMenu={openMapMenu}
         />
       );
     }
@@ -996,6 +1106,7 @@ export default function App() {
     handleCursor,
     openCommitMenu,
     openEntry,
+    openMapMenu,
     revealEntry,
     section,
     world,
@@ -1046,6 +1157,31 @@ export default function App() {
           onCheckoutBranch={(name) => void ws.checkoutBranch(name)}
           onOpenSettings={ws.openSettings}
           onInitGit={() => void ws.initializeGit()}
+        />
+      );
+    }
+    if (section && section.preset === 'map') {
+      return (
+        <MapExplorer
+          key={section.id}
+          section={section}
+          snapshot={ws.mapSnapshot}
+          loading={ws.mapLoading}
+          error={ws.mapError}
+          activeMap={ws.activeMap}
+          activeSlug={ws.activeMapSlug}
+          onSelectMap={(slug) => void ws.selectMap(section.id, slug)}
+          onCreateMap={() => ws.askCreateMap(section)}
+          onRefresh={() => void ws.loadMaps(section.id)}
+          onMapMenu={openMapMenu}
+          onToggleLayer={(layerId, visible) => {
+            const active = ws.activeMap;
+            if (active) {
+              void ws.updateMapMeta(section.id, active.slug, {
+                layers: [{ id: layerId, visible }]
+              });
+            }
+          }}
         />
       );
     }
@@ -1185,6 +1321,7 @@ export default function App() {
     openEntryMenu,
     openGitChangeMenu,
     openHistoryEventMenu,
+    openMapMenu,
     openNodeMenu,
     section,
     world,
@@ -1290,6 +1427,7 @@ export default function App() {
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       <Dialog request={ws.dialog} onClose={ws.closeDialog} />
       <CreatureDialog request={ws.creatureDialog} onClose={ws.closeCreatureDialog} />
+      <MapDialog request={ws.mapDialog} onClose={ws.closeMapDialog} />
       <Toasts toasts={ws.toasts} onRemove={ws.removeToast} />
     </div>
   );

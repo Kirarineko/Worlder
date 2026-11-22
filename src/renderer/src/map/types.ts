@@ -1,0 +1,39 @@
+import type { MapGeometryType } from '@shared/types';
+import type { MapSubMapLink } from '@shared/maps';
+
+export type MapTool =
+  | 'select'
+  | 'pan'
+  | 'point'
+  | 'straight'
+  | 'freehand'
+  | 'bezier'
+  | 'polyline'
+  | 'lasso'
+  | 'select-brush'
+  | 'polygon-select';
+
+export interface MapSelection {
+  layerId: string;
+  id: string;
+  kind: string;
+  className: string;
+  name: string;
+  doc: string;
+  labelOffset: [number, number];
+  labelMinZoom: number;
+  labelPriority: number;
+  subMaps: MapSubMapLink[];
+  geometryType: MapGeometryType;
+}
+
+export interface MapSelectionPatch {
+  name?: string;
+  kind?: string;
+  className?: string;
+  doc?: string;
+  labelOffset?: [number, number];
+  labelMinZoom?: number;
+  labelPriority?: number;
+  subMaps?: MapSubMapLink[];
+}

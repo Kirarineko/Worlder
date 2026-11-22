@@ -13,6 +13,7 @@ export interface MapKindDefinition {
   layer: string;
   geometry: 'point' | 'line' | 'polygon';
   classes: readonly string[];
+  classLabels?: Record<string, string>;
   defaultClass: string;
   color: string;
 }
@@ -44,6 +45,7 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     layer: 'cities',
     geometry: 'point',
     classes: ['capital', 'city', 'town', 'village'],
+    classLabels: { capital: '首都', city: '城市', town: '城镇', village: '村庄' },
     defaultClass: 'city',
     color: '#ffd60a'
   },
@@ -53,6 +55,7 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     layer: 'landmarks',
     geometry: 'point',
     classes: ['natural', 'building', 'ruin', 'other'],
+    classLabels: { natural: '自然', building: '建筑', ruin: '遗迹', other: '其他' },
     defaultClass: 'other',
     color: '#64d2ff'
   },
@@ -62,6 +65,7 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     layer: 'roads',
     geometry: 'line',
     classes: ['highway', 'main', 'local'],
+    classLabels: { highway: '高速', main: '主干', local: '小路' },
     defaultClass: 'main',
     color: '#d8b36a'
   },
@@ -71,6 +75,7 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     layer: 'railways',
     geometry: 'line',
     classes: ['main', 'branch'],
+    classLabels: { main: '干线', branch: '支线' },
     defaultClass: 'main',
     color: '#bf5af2'
   },
@@ -176,6 +181,14 @@ export function mapKindDefinition(kind: string): MapKindDefinition {
 
 export function mapKindLabel(kind: string): string {
   return mapKindDefinition(kind).label;
+}
+
+export function mapClassLabel(kind: string, className: string): string {
+  if (className === 'default') {
+    return '默认';
+  }
+  const definition = mapKindDefinition(kind);
+  return definition.classLabels?.[className] ?? className;
 }
 
 export function mapKindsForGeometry(

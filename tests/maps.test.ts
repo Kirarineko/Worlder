@@ -1,7 +1,12 @@
+import Point from 'ol/geom/Point';
+import LineString from 'ol/geom/LineString';
+import Polygon from 'ol/geom/Polygon';
+import { geometryIntersectsSelection } from '../src/renderer/src/map/selection';
 import { describe, expect, it } from 'vitest';
 import {
   MAP_KINDS,
   emptyFeatureCollection,
+  mapClassLabel,
   mapFeatureClassMinZoom,
   mapFeatureCounts,
   mapFeatureDocPath,
@@ -48,6 +53,8 @@ describe('map helpers', () => {
 
     const village = pointFeature('小村', 'city', { class: 'village' });
     expect(mapFeatureClassMinZoom(village)).toBe(5);
+    expect(mapClassLabel('city', 'village')).toBe('村庄');
+    expect(mapClassLabel('road', 'main')).toBe('主干');
 
     const line = pointFeature('商路', 'road', { class: 'main' });
     line.geometry = {
@@ -107,6 +114,51 @@ describe('map helpers', () => {
       'feature_银城',
       'line_1'
     ]);
+  });
+});
+
+describe('selection helpers', () => {
+  const rectangle: Array<[number, number]> = [
+    [0, 0],
+    [100, 0],
+    [100, 100],
+    [0, 100]
+  ];
+
+  it('selects points and lines inside a polygon', () => {
+    expect(geometryIntersectsSelection(new Point([50, 50]), rectangle)).toBe(true);
+    expect(geometryIntersectsSelection(new Point([150, 50]), rectangle)).toBe(false);
+    expect(
+      geometryIntersectsSelection(
+        new LineString([
+          [-20, 50],
+          [120, 50]
+        ]),
+        rectangle
+      )
+    ).toBe(true);
+    expect(
+      geometryIntersectsSelection(
+        new LineString([
+          [120, 120],
+          [140, 140]
+        ]),
+        rectangle
+      )
+    ).toBe(false);
+  });
+
+  it('selects polygons that overlap the selection', () => {
+    const polygon = new Polygon([
+      [
+        [40, 40],
+        [60, 40],
+        [60, 60],
+        [40, 60],
+        [40, 40]
+      ] as Array<[number, number]>
+    ]);
+    expect(geometryIntersectsSelection(polygon, rectangle)).toBe(true);
   });
 });
 

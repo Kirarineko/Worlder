@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Map,
   Plus,
   Settings,
   Sparkles,
@@ -49,6 +50,9 @@ function sectionSummary(section: SectionInfo | null): string {
   if (section.preset === 'creature') {
     return `${section.entryCount} 个物种`;
   }
+  if (section.preset === 'map') {
+    return `${section.entryCount} 张地图`;
+  }
   return `${section.entryCount} 个文件`;
 }
 
@@ -65,6 +69,9 @@ function sectionDescription(section: SectionInfo | null): string {
   if (section?.preset === 'creature') {
     return '七级分类树, 物种档案和栖息地标签. 按当前层级整理生物.';
   }
+  if (section?.preset === 'map') {
+    return '图片底图, 城市地标和矢量图层. 点击地标查看卡片并跳转文档.';
+  }
   return 'Markdown 文档、YAML 属性和文件树。基础板块是整个世界的起点。';
 }
 
@@ -80,6 +87,9 @@ function createLabel(section: SectionInfo | null): string {
   }
   if (section?.preset === 'creature') {
     return '新建物种';
+  }
+  if (section?.preset === 'map') {
+    return '新建地图';
   }
   return '新建文档';
 }
@@ -141,6 +151,8 @@ export function HomeView({
                   <Clock3 size={18} />
                 ) : section?.preset === 'creature' ? (
                   <Bug size={18} />
+                ) : section?.preset === 'map' ? (
+                  <Map size={18} />
                 ) : (
                   <BookOpen size={18} />
                 )}
@@ -166,6 +178,8 @@ export function HomeView({
                   <CalendarDays size={12} />
                 ) : section?.preset === 'creature' ? (
                   <Bug size={12} />
+                ) : section?.preset === 'map' ? (
+                  <Map size={12} />
                 ) : (
                   <Plus size={12} />
                 )}

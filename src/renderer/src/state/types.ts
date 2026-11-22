@@ -95,6 +95,11 @@ export interface CreatureDialogRequest {
   }) => Promise<void>;
 }
 
+export interface MapDialogRequest {
+  section: SectionInfo;
+  submit: (input: { name: string; imagePath: string }) => Promise<void>;
+}
+
 export function isFileTab(tab: OpenTab | undefined): tab is FileTab {
   return tab?.kind === 'file';
 }

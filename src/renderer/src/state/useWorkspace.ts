@@ -18,6 +18,11 @@ import type {
   GitIdentity,
   GitStatusData,
   HistorySnapshot,
+  MapDetail,
+  MapFeature,
+  MapSnapshot,
+  MapSummary,
+  PickMapImageResult,
   RecentWorld,
   SearchResponse,
   SectionEntry,
@@ -25,6 +30,7 @@ import type {
   WorldInfo
 } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
+import { mapFeatureCounts } from '@shared/maps';
 import {
   basenameWorldPath,
   dirnameWorldPath,
@@ -35,6 +41,7 @@ import type {
   CreatureDialogRequest,
   DialogRequest,
   FileTab,
+  MapDialogRequest,
   OpenTab,
   Panel,
   ToastItem
@@ -137,6 +144,18 @@ export function useWorkspace() {
   const [creatureLoading, setCreatureLoading] = useState(false);
   const [creatureError, setCreatureError] = useState<string | null>(null);
   const [creatureDialog, setCreatureDialog] = useState<CreatureDialogRequest | null>(null);
+  const [mapSnapshot, setMapSnapshot] = useState<MapSnapshot | null>(null);
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [activeMap, setActiveMap] = useState<MapDetail | null>(null);
+  const [activeMapSlug, setActiveMapSlug] = useState<string | null>(null);
+  const [activeMapSectionId, setActiveMapSectionId] = useState<string | null>(null);
+  const [mapDetailLoading, setMapDetailLoading] = useState(false);
+  const [mapDetailError, setMapDetailError] = useState<string | null>(null);
+  const [mapDialog, setMapDialog] = useState<MapDialogRequest | null>(null);
+  const [mapSaving, setMapSaving] = useState(false);
+  const [mapUpdatedAt, setMapUpdatedAt] = useState<number | null>(null);
+  const [mapRevision, setMapRevision] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
@@ -161,12 +180,16 @@ export function useWorkspace() {
   const entriesRequest = useRef(0);
   const historyRequest = useRef(0);
   const creatureRequest = useRef(0);
+  const mapRequest = useRef(0);
+  const mapDetailRequest = useRef(0);
+  const mapSaveCount = useRef(0);
   const gitRequest = useRef(0);
   const searchRequest = useRef(0);
   const worldRef = useRef<WorldInfo | null>(null);
   const tabsRef = useRef<OpenTab[]>([]);
   const activeTabRef = useRef<string | null>(null);
   const activeSectionRef = useRef<string | null>(null);
+  const activeMapSlugRef = useRef<string | null>(null);
   const panelRef = useRef<Panel>('home');
   const lastPanelRef = useRef<Panel>('section');
   const refreshGitRef = useRef<() => Promise<void>>(async () => undefined);
@@ -186,6 +209,10 @@ export function useWorkspace() {
   useEffect(() => {
     activeSectionRef.current = activeSectionId;
   }, [activeSectionId]);
+
+  useEffect(() => {
+    activeMapSlugRef.current = activeMapSlug;
+  }, [activeMapSlug]);
 
   useEffect(() => {
     panelRef.current = panel;
@@ -248,6 +275,18 @@ export function useWorkspace() {
     setHistorySnapshot(null);
     setHistoryLoading(false);
     setHistoryError(null);
+    setMapSnapshot(null);
+    setMapLoading(false);
+    setMapError(null);
+    setActiveMap(null);
+    setActiveMapSlug(null);
+    setActiveMapSectionId(null);
+    setMapDetailLoading(false);
+    setMapDetailError(null);
+    setMapDialog(null);
+    setMapSaving(false);
+    setMapUpdatedAt(null);
+    setMapRevision(0);
     setSearchQuery('');
     setSearchResponse(null);
     setSearchError(null);
@@ -420,6 +459,238 @@ export function useWorkspace() {
     }
   }, []);
 
+  const loadMaps = useCallback(async (sectionId: string) => {
+    const info = worldRef.current;
+    const section = info?.sections.find((item) => item.id === sectionId);
+    if (!section || section.preset !== 'map') {
+      setMapSnapshot(null);
+      setMapError(null);
+      return;
+    }
+    const token = (mapRequest.current += 1);
+    setMapLoading(true);
+    setMapError(null);
+    try {
+      const snapshot = await window.worlder.listMaps(sectionId);
+      if (token === mapRequest.current && activeSectionRef.current === sectionId) {
+        setMapSnapshot(snapshot);
+        const currentSlug = activeMapSlugRef.current;
+        if (currentSlug && !snapshot.maps.some((map) => map.slug === currentSlug)) {
+          setActiveMapSlug(null);
+          setActiveMap(null);
+          setActiveMapSectionId(null);
+        }
+      }
+    } catch (error) {
+      if (token === mapRequest.current && activeSectionRef.current === sectionId) {
+        setMapSnapshot(null);
+        setMapError(messageOf(error));
+      }
+    } finally {
+      if (token === mapRequest.current) {
+        setMapLoading(false);
+      }
+    }
+  }, []);
+
+  const loadMapDetail = useCallback(async (sectionId: string, slug: string) => {
+    const token = (mapDetailRequest.current += 1);
+    setMapDetailLoading(true);
+    setMapDetailError(null);
+    try {
+      const detail = await window.worlder.readMap(sectionId, slug);
+      if (token === mapDetailRequest.current) {
+        setActiveMap(detail);
+        setActiveMapSlug(detail.slug);
+        setActiveMapSectionId(sectionId);
+        setMapUpdatedAt(null);
+        setMapRevision((value) => value + 1);
+      }
+    } catch (error) {
+      if (token === mapDetailRequest.current) {
+        setActiveMap(null);
+        setMapDetailError(messageOf(error));
+      }
+    } finally {
+      if (token === mapDetailRequest.current) {
+        setMapDetailLoading(false);
+      }
+    }
+  }, []);
+
+  const reloadActiveMap = useCallback(async () => {
+    if (activeMapSectionId && activeMapSlug) {
+      await loadMapDetail(activeMapSectionId, activeMapSlug);
+    }
+  }, [activeMapSectionId, activeMapSlug, loadMapDetail]);
+
+  const selectMap = useCallback(
+    async (sectionId: string, slug: string) => {
+      setPanel('section');
+      setLastPanel('section');
+      setActiveSectionId(sectionId);
+      setActiveTabId(null);
+      setSelectedPath(null);
+      await loadMapDetail(sectionId, slug);
+    },
+    [loadMapDetail]
+  );
+
+  const saveMapLayer = useCallback(
+    async (
+      sectionId: string,
+      slug: string,
+      layerId: string,
+      features: MapFeature[]
+    ): Promise<void> => {
+      mapSaveCount.current += 1;
+      setMapSaving(true);
+      try {
+        await window.worlder.saveMapLayer({
+          sectionId,
+          slug,
+          layerId,
+          features
+        });
+        const counts = mapFeatureCounts(features);
+        setMapUpdatedAt(Date.now());
+        setActiveMap((prev) => {
+          if (!prev || prev.slug !== slug) {
+            return prev;
+          }
+          let total = 0;
+          let points = 0;
+          let lines = 0;
+          for (const layer of prev.layers) {
+            if (layer.id === layerId) {
+              total += counts.total;
+              points += counts.points;
+              lines += counts.lines;
+            } else {
+              total += layer.features.length;
+              for (const feature of layer.features) {
+                if (
+                  feature.geometry.type === 'Point' ||
+                  feature.geometry.type === 'MultiPoint'
+                ) {
+                  points += 1;
+                } else {
+                  lines += 1;
+                }
+              }
+            }
+          }
+          return {
+            ...prev,
+            layers: prev.layers.map((layer) =>
+              layer.id === layerId ? { ...layer, features } : layer
+            ),
+            featureCount: total,
+            pointCount: points,
+            lineCount: lines
+          };
+        });
+      } catch (error) {
+        pushToast(`地图保存失败: ${messageOf(error)}`, 'error');
+        throw error;
+      } finally {
+        mapSaveCount.current = Math.max(0, mapSaveCount.current - 1);
+        setMapSaving(mapSaveCount.current > 0);
+      }
+    },
+    [pushToast]
+  );
+
+  const updateMapMeta = useCallback(
+    async (
+      sectionId: string,
+      slug: string,
+      patch: {
+        title?: string;
+        zoom?: { min?: number; max?: number };
+        layers?: Array<{ id: string; visible: boolean }>;
+      }
+    ): Promise<void> => {
+      await window.worlder.updateMapMeta({ sectionId, slug, ...patch });
+      setMapUpdatedAt(Date.now());
+      setActiveMap((prev) => {
+        if (!prev || prev.slug !== slug) {
+          return prev;
+        }
+        return {
+          ...prev,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          zoom: {
+            min: patch.zoom?.min ?? prev.zoom.min,
+            max: patch.zoom?.max ?? prev.zoom.max
+          },
+          layers: patch.layers
+            ? prev.layers.map((layer) => {
+                const change = patch.layers?.find((item) => item.id === layer.id);
+                return change ? { ...layer, visible: change.visible } : layer;
+              })
+            : prev.layers
+        };
+      });
+    },
+    []
+  );
+
+  const askCreateMap = useCallback(
+    (section: SectionInfo) => {
+      setMapDialog({
+        section,
+        submit: async ({ name, imagePath }) => {
+          const created = await window.worlder.createMap({
+            sectionId: section.id,
+            name,
+            imagePath
+          });
+          await refreshWorldInfo();
+          await loadMaps(section.id);
+          await loadMapDetail(section.id, created.slug);
+          setActiveSectionId(section.id);
+          setPanel('section');
+          setLastPanel('section');
+          setActiveTabId(null);
+          setSelectedPath(null);
+          pushToast(`已新建地图 ${name}`, 'success');
+        }
+      });
+    },
+    [loadMapDetail, loadMaps, pushToast, refreshWorldInfo]
+  );
+
+  const askRenameMap = useCallback(
+    (section: SectionInfo, map: MapSummary) => {
+      setDialog({
+        kind: 'prompt',
+        title: '重命名地图',
+        description: '地图目录和标题会一起更新, 已有关联通过稳定 ID 保留.',
+        label: '地图名称',
+        initialValue: map.title,
+        confirmLabel: '重命名',
+        validate: (value) => validateEntryName(value.trim()),
+        submit: async (value) => {
+          const renamed = await window.worlder.renameMap({
+            sectionId: section.id,
+            slug: map.slug,
+            name: value.trim()
+          });
+          await refreshWorldInfo();
+          await loadMaps(section.id);
+          if (activeMapSlug === map.slug) {
+            await loadMapDetail(section.id, renamed.slug);
+          }
+          pushToast(`已重命名为 ${value.trim()}`, 'success');
+        }
+      });
+    },
+    [activeMapSlug, loadMapDetail, loadMaps, pushToast, refreshWorldInfo]
+  );
+
+  const closeMapDialog = useCallback(() => setMapDialog(null), []);
+
   useEffect(() => {
     if (world && activeSectionId && panel !== 'search' && panel !== 'git') {
       const section = world.sections.find((item) => item.id === activeSectionId);
@@ -436,6 +707,17 @@ export function useWorkspace() {
         setEntriesError(null);
         setHistorySnapshot(null);
         setHistoryError(null);
+      } else if (section?.preset === 'map') {
+        void loadMaps(activeSectionId);
+        if (activeMapSectionId === activeSectionId && activeMapSlug) {
+          void loadMapDetail(activeSectionId, activeMapSlug);
+        }
+        setSectionEntries([]);
+        setEntriesError(null);
+        setHistorySnapshot(null);
+        setHistoryError(null);
+        setCreatureSnapshot(null);
+        setCreatureError(null);
       } else {
         void loadTree(activeSectionId);
         if (section && isCardPreset(section.preset)) {
@@ -450,7 +732,19 @@ export function useWorkspace() {
         setCreatureError(null);
       }
     }
-  }, [world?.root, panel, activeSectionId, loadTree, loadEntries, loadHistory, loadCreatures]);
+  }, [
+    world?.root,
+    panel,
+    activeSectionId,
+    activeMapSectionId,
+    activeMapSlug,
+    loadTree,
+    loadEntries,
+    loadHistory,
+    loadCreatures,
+    loadMaps,
+    loadMapDetail
+  ]);
 
   const refreshCurrentEntries = useCallback(async () => {
     const sectionId = activeSectionRef.current;
@@ -464,8 +758,10 @@ export function useWorkspace() {
       await loadHistory(sectionId);
     } else if (section?.preset === 'creature') {
       await loadCreatures(sectionId);
+    } else if (section?.preset === 'map') {
+      await loadMaps(sectionId);
     }
-  }, [loadCreatures, loadEntries, loadHistory]);
+  }, [loadCreatures, loadEntries, loadHistory, loadMaps]);
 
   const refreshGit = useCallback(async () => {
     if (!worldRef.current) {
@@ -525,6 +821,8 @@ export function useWorkspace() {
           void loadHistory(sectionId);
         } else if (section?.preset === 'creature') {
           void loadCreatures(sectionId);
+        } else if (section?.preset === 'map') {
+          void loadMaps(sectionId);
         } else {
           void loadTree(sectionId);
           if (section && isCardPreset(section.preset)) {
@@ -570,7 +868,15 @@ export function useWorkspace() {
       offWorld();
       offGit();
     };
-  }, [world?.root, loadTree, loadEntries, loadHistory, loadCreatures, refreshWorldInfo]);
+  }, [
+    world?.root,
+    loadTree,
+    loadEntries,
+    loadHistory,
+    loadCreatures,
+    loadMaps,
+    refreshWorldInfo
+  ]);
 
   useEffect(() => {
     if (!world?.root) {
@@ -958,10 +1264,15 @@ export function useWorkspace() {
       setLastPanel('section');
       setActiveSectionId(sectionId);
       setSelectedPath(null);
-      const tab = tabs.find((item) => item.id === activeTabRef.current);
-      if (tab?.kind === 'settings') {
-        const fileTab = tabs.find((item) => item.kind === 'file');
-        setActiveTabId(fileTab?.id ?? null);
+      const target = worldRef.current?.sections.find((item) => item.id === sectionId);
+      if (target?.preset === 'map') {
+        setActiveTabId(null);
+      } else {
+        const tab = tabs.find((item) => item.id === activeTabRef.current);
+        if (tab?.kind === 'settings') {
+          const fileTab = tabs.find((item) => item.kind === 'file');
+          setActiveTabId(fileTab?.id ?? null);
+        }
       }
     },
     [goHome, tabs]
@@ -2013,6 +2324,17 @@ export function useWorkspace() {
     creatureLoading,
     creatureError,
     creatureDialog,
+    mapSnapshot,
+    mapLoading,
+    mapError,
+    activeMap,
+    activeMapSlug,
+    mapDetailLoading,
+    mapDetailError,
+    mapDialog,
+    mapSaving,
+    mapUpdatedAt,
+    mapRevision,
     expanded,
     selectedPath,
     gitStatus,
@@ -2052,6 +2374,15 @@ export function useWorkspace() {
     loadEntries,
     loadHistory,
     loadCreatures,
+    loadMaps,
+    loadMapDetail,
+    reloadActiveMap,
+    selectMap,
+    saveMapLayer,
+    updateMapMeta,
+    askCreateMap,
+    askRenameMap,
+    closeMapDialog,
     closeTab,
     closeOtherTabs,
     closeAllTabs,
