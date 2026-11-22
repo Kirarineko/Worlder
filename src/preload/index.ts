@@ -38,6 +38,7 @@ const api: WorlderApi = {
   createMap: (input) => invoke(IPC.createMap, input),
   saveMapLayer: (input) => invoke(IPC.saveMapLayer, input),
   updateMapMeta: (input) => invoke(IPC.updateMapMeta, input),
+  updateMapOrganization: (input) => invoke(IPC.updateMapOrganization, input),
   renameMap: (input) => invoke(IPC.renameMap, input),
   pickMapImage: () => invoke(IPC.pickMapImage),
   pickMapDoc: () => invoke(IPC.pickMapDoc),

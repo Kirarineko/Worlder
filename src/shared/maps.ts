@@ -32,7 +32,6 @@ export const MAP_LAYER_DEFINITIONS: readonly MapLayerDefinition[] = [
   { id: 'railways', label: '铁路', type: 'features', file: 'layers/railways.geojson' },
   { id: 'routes', label: '航线', type: 'features', file: 'layers/routes.geojson' },
   { id: 'regions', label: '区域', type: 'features', file: 'layers/regions.geojson' },
-  { id: 'contours', label: '等高线', type: 'strokes', file: 'strokes/contours.geojson' },
   { id: 'coastlines', label: '海岸线', type: 'strokes', file: 'strokes/coastlines.geojson' },
   { id: 'rivers', label: '河流', type: 'strokes', file: 'strokes/rivers.geojson' },
   { id: 'borders', label: '国界', type: 'strokes', file: 'strokes/borders.geojson' }
@@ -98,15 +97,6 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     color: '#30d158'
   },
   {
-    kind: 'contour',
-    label: '等高线',
-    layer: 'contours',
-    geometry: 'line',
-    classes: ['default'],
-    defaultClass: 'default',
-    color: '#c89b6d'
-  },
-  {
     kind: 'coastline',
     label: '海岸线',
     layer: 'coastlines',
@@ -135,7 +125,20 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
   }
 ];
 
-const KIND_BY_ID = new Map(MAP_KINDS.map((definition) => [definition.kind, definition]));
+const LEGACY_CONTOUR_KIND: MapKindDefinition = {
+  kind: 'contour',
+  label: '等高线',
+  layer: 'contours',
+  geometry: 'line',
+  classes: ['default'],
+  defaultClass: 'default',
+  color: '#c89b6d'
+};
+
+const KIND_BY_ID = new Map([
+  ...MAP_KINDS.map((definition) => [definition.kind, definition] as const),
+  ['contour', LEGACY_CONTOUR_KIND] as const
+]);
 const LAYER_BY_ID = new Map(
   MAP_LAYER_DEFINITIONS.map((definition) => [definition.id, definition])
 );
@@ -172,6 +175,9 @@ export function mapLayerDefinition(id: string): MapLayerDefinition | null {
 }
 
 export function mapLayerLabel(id: string): string {
+  if (id === 'contours') {
+    return '等高线';
+  }
   return LAYER_BY_ID.get(id)?.label ?? id;
 }
 
@@ -460,9 +466,6 @@ export function defaultMapStyleDocument(): Record<string, unknown> {
       highway: { minZoom: 0, width: 3, color: '#d8b36a' },
       main: { minZoom: 2, width: 2, color: '#b89552' },
       local: { minZoom: 4, width: 1, color: '#8f7440' }
-    },
-    contour: {
-      default: { minZoom: 3, width: 1.5, color: '#c89b6d' }
     }
   };
 }

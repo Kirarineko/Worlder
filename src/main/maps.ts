@@ -451,6 +451,8 @@ export async function listMaps(ctx: MapSectionContext): Promise<MapSnapshot> {
     return {
       sectionId: ctx.section.id,
       maps: [],
+      primaryMapId: ctx.section.primaryMapId ?? null,
+      pinnedMapIds: ctx.section.pinnedMapIds ?? [],
       warnings: ['地图板块目录不存在']
     };
   }
@@ -486,7 +488,13 @@ export async function listMaps(ctx: MapSectionContext): Promise<MapSnapshot> {
     }
   }
   maps.sort((a, b) => collator.compare(a.title || a.slug, b.title || b.slug));
-  return { sectionId: ctx.section.id, maps, warnings };
+  return {
+    sectionId: ctx.section.id,
+    maps,
+    primaryMapId: ctx.section.primaryMapId ?? null,
+    pinnedMapIds: ctx.section.pinnedMapIds ?? [],
+    warnings
+  };
 }
 
 export async function readMap(ctx: MapSectionContext, slugInput: string): Promise<MapDetail> {
@@ -531,6 +539,9 @@ export async function readMap(ctx: MapSectionContext, slugInput: string): Promis
   }
   const allFeatures = layers.flatMap((layer) => layer.features);
   const counts = mapFeatureCounts(allFeatures);
+  const effectiveLayers = layers.filter(
+    (layer) => layer.id !== 'contours' || layer.features.length > 0
+  );
   return {
     id: document.id,
     slug,
@@ -544,7 +555,7 @@ export async function readMap(ctx: MapSectionContext, slugInput: string): Promis
     featureCount: counts.total,
     pointCount: counts.points,
     lineCount: counts.lines,
-    layerCount: layers.length,
+    layerCount: effectiveLayers.length,
     error: null,
     warnings,
     type: 'image',

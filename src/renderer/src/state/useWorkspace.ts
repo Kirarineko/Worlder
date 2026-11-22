@@ -636,6 +636,23 @@ export function useWorkspace() {
     []
   );
 
+  const updateMapOrganization = useCallback(
+    async (
+      sectionId: string,
+      primaryMapId: string | null,
+      pinnedMapIds: string[]
+    ): Promise<void> => {
+      await window.worlder.updateMapOrganization({
+        sectionId,
+        primaryMapId,
+        pinnedMapIds
+      });
+      await refreshWorldInfo();
+      await loadMaps(sectionId);
+    },
+    [loadMaps, refreshWorldInfo]
+  );
+
   const askCreateMap = useCallback(
     (section: SectionInfo) => {
       setMapDialog({
@@ -2380,6 +2397,7 @@ export function useWorkspace() {
     selectMap,
     saveMapLayer,
     updateMapMeta,
+    updateMapOrganization,
     askCreateMap,
     askRenameMap,
     closeMapDialog,

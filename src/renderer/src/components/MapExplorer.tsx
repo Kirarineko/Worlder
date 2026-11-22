@@ -98,6 +98,72 @@ export function MapExplorer({
   }, [snapshot]);
 
   const mapCount = snapshot?.maps.length ?? section.entryCount;
+  const primaryMap = snapshot?.primaryMapId
+    ? maps.find((map) => map.id === snapshot.primaryMapId)
+    : undefined;
+  const pinnedMaps = (snapshot?.pinnedMapIds ?? [])
+    .map((id) => maps.find((map) => map.id === id))
+    .filter((map): map is MapSummary => Boolean(map))
+    .filter((map) => map.id !== primaryMap?.id);
+  const pinnedIds = new Set(pinnedMaps.map((map) => map.id));
+  const restMaps = maps.filter(
+    (map) => map.id !== primaryMap?.id && !pinnedIds.has(map.id)
+  );
+  const layerRows =
+    activeMap?.layers.filter(
+      (layer) => layer.id !== 'contours' || layer.features.length > 0
+    ) ?? [];
+
+  const renderMapRow = (map: MapSummary, primary = false) => (
+    <div
+      className={`map-row${activeSlug === map.slug ? ' active' : ''}${
+        map.error ? ' has-error' : ''
+      }${primary ? ' primary' : ''}`}
+      key={map.slug}
+    >
+      <button
+        type="button"
+        className="map-row-main"
+        title={map.error ?? map.title}
+        onClick={() => onSelectMap(map.slug)}
+        onContextMenu={(event) => onMapMenu(event, map)}
+      >
+        <MapThumb map={map} />
+        <span className="map-row-text">
+          <span className="map-row-title">{map.title}</span>
+          <span className="map-row-meta">
+            {map.error
+              ? '配置损坏'
+              : map.imagePath
+                ? `${map.featureCount} 个要素 · ${map.layerCount} 层`
+                : '底图缺失'}
+          </span>
+        </span>
+        {primary && <span className="map-primary-badge">主地图</span>}
+        {map.error && (
+          <span className="map-row-warning">
+            <AlertTriangle size={12} />
+          </span>
+        )}
+      </button>
+    </div>
+  );
+
+  const renderPinnedCard = (map: MapSummary) => (
+    <button
+      type="button"
+      className={`map-pinned-card${activeSlug === map.slug ? ' active' : ''}${
+        map.error ? ' has-error' : ''
+      }`}
+      key={map.slug}
+      title={map.error ?? map.title}
+      onClick={() => onSelectMap(map.slug)}
+      onContextMenu={(event) => onMapMenu(event, map)}
+    >
+      <MapThumb map={map} />
+      <span className="map-pinned-title">{map.title}</span>
+    </button>
+  );
 
   return (
     <div className="explorer map-explorer">
@@ -189,39 +255,29 @@ export function MapExplorer({
           </div>
         )}
 
-        {maps.map((map) => (
-          <div
-            className={`map-row${activeSlug === map.slug ? ' active' : ''}${
-              map.error ? ' has-error' : ''
-            }`}
-            key={map.slug}
-          >
-            <button
-              type="button"
-              className="map-row-main"
-              title={map.error ?? map.title}
-              onClick={() => onSelectMap(map.slug)}
-              onContextMenu={(event) => onMapMenu(event, map)}
-            >
-              <MapThumb map={map} />
-              <span className="map-row-text">
-                <span className="map-row-title">{map.title}</span>
-                <span className="map-row-meta">
-                  {map.error
-                    ? '配置损坏'
-                    : map.imagePath
-                      ? `${map.featureCount} 个要素 · ${map.layerCount} 层`
-                      : '底图缺失'}
-                </span>
-              </span>
-              {map.error && (
-                <span className="map-row-warning">
-                  <AlertTriangle size={12} />
-                </span>
-              )}
-            </button>
+        {primaryMap && (
+          <div className="map-primary-section">
+            <div className="map-section-label">主地图</div>
+            {renderMapRow(primaryMap, true)}
           </div>
-        ))}
+        )}
+
+        {primaryMap && <div className="map-section-divider" />}
+
+        {pinnedMaps.length > 0 && (
+          <div className="map-pinned-section">
+            <div className="map-section-label">置顶</div>
+            <div className="map-pinned-row">{pinnedMaps.map(renderPinnedCard)}</div>
+          </div>
+        )}
+
+        {pinnedMaps.length > 0 && <div className="map-section-divider" />}
+
+        {(primaryMap || pinnedMaps.length > 0) && restMaps.length > 0 && (
+          <div className="map-section-label">全部地图</div>
+        )}
+
+        {restMaps.map((map) => renderMapRow(map))}
       </div>
 
       {activeMap && (
@@ -233,12 +289,12 @@ export function MapExplorer({
           >
             <Layers size={12} />
             <span>图层</span>
-            <span className="map-layer-count">{activeMap.layerCount}</span>
+            <span className="map-layer-count">{layerRows.length}</span>
             {layersOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
           {layersOpen && (
             <div className="map-layer-list">
-              {activeMap.layers.map((layer) => (
+              {layerRows.map((layer) => (
                 <div className={`map-layer-row${layer.error ? ' has-error' : ''}`} key={layer.id}>
                   <button
                     type="button"

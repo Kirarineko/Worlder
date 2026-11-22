@@ -761,7 +761,7 @@ describe('WorldService', () => {
     expect(existsSync(join(root, '地图', '世界地图', 'map.json'))).toBe(true);
     expect(existsSync(join(root, '地图', '世界地图', 'base.png'))).toBe(true);
     expect(existsSync(join(root, '地图', '世界地图', 'layers', 'cities.geojson'))).toBe(true);
-    expect(existsSync(join(root, '地图', '世界地图', 'strokes', 'contours.geojson'))).toBe(true);
+    expect(existsSync(join(root, '地图', '世界地图', 'strokes', 'rivers.geojson'))).toBe(true);
 
     const snapshot = await service.listMaps('sec_map');
     expect(snapshot.maps).toHaveLength(1);
@@ -776,7 +776,7 @@ describe('WorldService', () => {
     });
 
     const detail = await service.readMap('sec_map', '世界地图');
-    expect(detail.layers).toHaveLength(10);
+    expect(detail.layers).toHaveLength(9);
     expect(detail.zoom).toEqual({ min: 0, max: 8 });
     expect(detail.layers.find((layer) => layer.id === 'cities')?.features).toEqual([]);
 
@@ -820,6 +820,44 @@ describe('WorldService', () => {
     expect(existsSync(join(root, '地图', '主大陆', 'map.json'))).toBe(true);
     const info = await service.info();
     expect(info.sections.find((section) => section.preset === 'map')?.entryCount).toBe(1);
+  });
+
+  it('stores one primary map and pinned maps', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const imagePath = join(root, 'source.png');
+    await writeFile(imagePath, Buffer.from(PNG_1X1, 'base64'));
+    await service.createMap({ sectionId: 'sec_map', name: '主地图', imagePath });
+    await service.createMap({ sectionId: 'sec_map', name: '副地图', imagePath });
+    const before = await service.listMaps('sec_map');
+    const primary = before.maps.find((map) => map.slug === '主地图');
+    const secondary = before.maps.find((map) => map.slug === '副地图');
+    expect(primary?.id).toBeTruthy();
+    expect(secondary?.id).toBeTruthy();
+
+    const info = await service.updateMapOrganization({
+      sectionId: 'sec_map',
+      primaryMapId: primary!.id,
+      pinnedMapIds: [secondary!.id]
+    });
+    const section = info.sections.find((item) => item.preset === 'map');
+    expect(section?.primaryMapId).toBe(primary!.id);
+    expect(section?.pinnedMapIds).toEqual([secondary!.id]);
+
+    const reopened = new WorldService();
+    await reopened.open(root);
+    const snapshot = await reopened.listMaps('sec_map');
+    expect(snapshot.primaryMapId).toBe(primary!.id);
+    expect(snapshot.pinnedMapIds).toEqual([secondary!.id]);
+
+    const cleared = await reopened.updateMapOrganization({
+      sectionId: 'sec_map',
+      primaryMapId: null,
+      pinnedMapIds: []
+    });
+    expect(cleared.sections.find((item) => item.preset === 'map')?.primaryMapId).toBeUndefined();
+    expect(cleared.sections.find((item) => item.preset === 'map')?.pinnedMapIds).toEqual([]);
   });
 
   it('reports broken map documents and missing images', async () => {

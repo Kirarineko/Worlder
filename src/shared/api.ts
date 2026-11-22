@@ -33,6 +33,7 @@ import type {
   SearchResponse,
   SectionEntry,
   UpdateMapMetaInput,
+  UpdateMapOrganizationInput,
   WorldChangeEvent,
   WorldInfo,
   AppPreferences,
@@ -59,6 +60,7 @@ export interface WorlderApi {
   createMap(input: CreateMapInput): Promise<CreateMapResult>;
   saveMapLayer(input: SaveMapLayerInput): Promise<void>;
   updateMapMeta(input: UpdateMapMetaInput): Promise<void>;
+  updateMapOrganization(input: UpdateMapOrganizationInput): Promise<WorldInfo>;
   renameMap(input: RenameMapInput): Promise<RenameMapResult>;
   pickMapImage(): Promise<PickMapImageResult | null>;
   pickMapDoc(): Promise<string | null>;

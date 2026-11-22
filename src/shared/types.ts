@@ -9,6 +9,8 @@ export interface WorldSectionConfig {
   baseFile?: string;
   calendar?: string;
   levels?: string[];
+  primaryMapId?: string;
+  pinnedMapIds?: string[];
 }
 
 export interface WorldConfig {
@@ -225,6 +227,8 @@ export interface MapDetail extends MapSummary {
 export interface MapSnapshot {
   sectionId: string;
   maps: MapSummary[];
+  primaryMapId: string | null;
+  pinnedMapIds: string[];
   warnings: string[];
 }
 
@@ -272,6 +276,12 @@ export interface RenameMapInput {
 export interface RenameMapResult {
   path: string;
   slug: string;
+}
+
+export interface UpdateMapOrganizationInput {
+  sectionId: string;
+  primaryMapId: string | null;
+  pinnedMapIds: string[];
 }
 
 export type HistoryEra = 'before' | 'after' | 'future' | 'unknown';

@@ -17,6 +17,8 @@ import {
   GitMerge,
   Map as MapIcon,
   PencilLine,
+  Pin,
+  PinOff,
   RefreshCw,
   RotateCcw,
   Tag,
@@ -530,27 +532,66 @@ export default function App() {
       if (!section || section.preset !== 'map') {
         return;
       }
+      const snapshot = ws.mapSnapshot;
+      const primaryMapId = snapshot?.primaryMapId ?? null;
+      const pinnedMapIds = snapshot?.pinnedMapIds ?? [];
+      const isPrimary = primaryMapId === map.id;
+      const isPinned = pinnedMapIds.includes(map.id);
+      const primary: ContextMenuModel['primary'] = [
+        {
+          label: '打开地图',
+          icon: MapIcon,
+          onSelect: () => void ws.selectMap(section.id, map.slug)
+        }
+      ];
+      if (isPrimary) {
+        primary.push({
+          label: '取消主地图',
+          icon: MapIcon,
+          onSelect: () =>
+            void ws.updateMapOrganization(section.id, null, pinnedMapIds)
+        });
+      } else {
+        primary.push({
+          label: '设置为主地图',
+          icon: MapIcon,
+          onSelect: () =>
+            void ws.updateMapOrganization(
+              section.id,
+              map.id,
+              pinnedMapIds.filter((id) => id !== map.id)
+            )
+        });
+        primary.push({
+          label: isPinned ? '取消置顶' : '置顶',
+          icon: isPinned ? PinOff : Pin,
+          onSelect: () =>
+            void ws.updateMapOrganization(
+              section.id,
+              primaryMapId,
+              isPinned
+                ? pinnedMapIds.filter((id) => id !== map.id)
+                : [...pinnedMapIds, map.id]
+            )
+        });
+      }
+      primary.push(
+        {
+          label: '重命名',
+          icon: PencilLine,
+          onSelect: () => ws.askRenameMap(section, map)
+        },
+        {
+          label: '删除地图',
+          icon: Trash2,
+          danger: true,
+          onSelect: () => ws.askDeleteEntry(map.path, map.title, true)
+        }
+      );
       setContextMenu({
         x: event.clientX,
         y: event.clientY,
-        primary: [
-          {
-            label: '打开地图',
-            icon: MapIcon,
-            onSelect: () => void ws.selectMap(section.id, map.slug)
-          },
-          {
-            label: '重命名',
-            icon: PencilLine,
-            onSelect: () => ws.askRenameMap(section, map)
-          },
-          {
-            label: '删除地图',
-            icon: Trash2,
-            danger: true,
-            onSelect: () => ws.askDeleteEntry(map.path, map.title, true)
-          }
-        ],
+        primary,
         secondary: [
           {
             label: '复制路径',

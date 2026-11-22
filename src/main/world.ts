@@ -75,6 +75,7 @@ import type {
   SectionInfo,
   SectionPreset,
   UpdateMapMetaInput,
+  UpdateMapOrganizationInput,
   WorldConfig,
   WorldInfo,
   WorldSectionConfig
@@ -408,6 +409,20 @@ function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
         throw new AppError('WORLD_INVALID', 'levels 中的层级名称无效');
       }
       result.levels = levels;
+    }
+    if (typeof section.primaryMapId === 'string' && section.primaryMapId.trim()) {
+      result.primaryMapId = section.primaryMapId.trim();
+    }
+    if (Array.isArray(section.pinnedMapIds)) {
+      const pinned = [
+        ...new Set(
+          section.pinnedMapIds
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => id.trim())
+            .filter(Boolean)
+        )
+      ].slice(0, 40);
+      result.pinnedMapIds = pinned;
     }
     return result;
   });
@@ -1623,6 +1638,40 @@ export class WorldService {
 
   async renameMap(input: RenameMapInput): Promise<RenameMapResult> {
     return renameMap(await this.mapContext(input.sectionId), input);
+  }
+
+  async updateMapOrganization(
+    input: UpdateMapOrganizationInput
+  ): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    const section = config.sections.find((item) => item.id === input.sectionId);
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    if (section.preset !== 'map') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是地图板块');
+    }
+    const primary = typeof input.primaryMapId === 'string'
+      ? input.primaryMapId.trim()
+      : '';
+    const pinned = [
+      ...new Set(
+        (Array.isArray(input.pinnedMapIds) ? input.pinnedMapIds : [])
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      )
+    ]
+      .filter((id) => id !== primary)
+      .slice(0, 40);
+    if (primary) {
+      section.primaryMapId = primary;
+    } else {
+      delete section.primaryMapId;
+    }
+    section.pinnedMapIds = pinned;
+    await this.writeConfigFile();
+    return this.info();
   }
 
   async mapImageInfo(absInput: string): Promise<PickMapImageResult> {

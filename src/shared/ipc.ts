@@ -18,6 +18,7 @@ export const IPC = {
   createMap: 'world:create-map',
   saveMapLayer: 'world:save-map-layer',
   updateMapMeta: 'world:update-map-meta',
+  updateMapOrganization: 'world:update-map-organization',
   renameMap: 'world:rename-map',
   pickMapImage: 'world:pick-map-image',
   pickMapDoc: 'world:pick-map-doc',

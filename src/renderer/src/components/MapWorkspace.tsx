@@ -663,6 +663,8 @@ export function MapWorkspace({
   const [selectionMode, setSelectionMode] = useState<'select' | 'create'>('select');
   const selectionModeRef = useRef<'select' | 'create'>('select');
   selectionModeRef.current = selectionMode;
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const spaceHeldRef = useRef(false);
 
   const dirtyRef = useRef<Set<string>>(new Set());
   const historyRef = useRef<MapSnapshotState[]>([]);
@@ -968,6 +970,9 @@ export function MapWorkspace({
 
   const handleMapClick = useCallback(
     (event: { pixel: number[]; coordinate: number[]; shiftKey?: boolean }) => {
+      if (spaceHeldRef.current) {
+        return;
+      }
       setSearchOpen(false);
       const toolValue = toolRef.current;
       if (LINE_DRAW_TOOLS.has(toolValue) || CUSTOM_TOOLS.has(toolValue)) {
@@ -1230,6 +1235,9 @@ export function MapWorkspace({
 
   const handleCustomDown = useCallback(
     (event: MapBrowserEvent) => {
+      if (spaceHeldRef.current) {
+        return;
+      }
       const toolValue = toolRef.current;
       const original = event.originalEvent as PointerEvent;
       if (!CUSTOM_TOOLS.has(toolValue) || original.button !== 0) {
@@ -1274,6 +1282,9 @@ export function MapWorkspace({
 
   const handleCustomMove = useCallback(
     (event: MapBrowserEvent) => {
+      if (spaceHeldRef.current) {
+        return;
+      }
       const toolValue = toolRef.current;
       if (!CUSTOM_TOOLS.has(toolValue)) {
         return;
@@ -1340,6 +1351,9 @@ export function MapWorkspace({
 
   const handleCustomUp = useCallback(
     (event: MapBrowserEvent) => {
+      if (spaceHeldRef.current) {
+        return;
+      }
       const toolValue = toolRef.current;
       if (!CUSTOM_TOOLS.has(toolValue) || !customPointerActiveRef.current) {
         return;
@@ -1374,6 +1388,9 @@ export function MapWorkspace({
 
   const handleDoubleClick = useCallback(
     (event: MapBrowserEvent) => {
+      if (spaceHeldRef.current) {
+        return;
+      }
       const toolValue = toolRef.current;
       if (toolValue === 'bezier') {
         finalizeBezier();
@@ -1559,7 +1576,9 @@ export function MapWorkspace({
       const currentTool = toolRef.current;
       const hovering = Boolean(findFeatureAtPixel(event.pixel));
       if (viewport) {
-        if (currentTool === 'select') {
+        if (spaceHeldRef.current) {
+          viewport.style.cursor = 'grab';
+        } else if (currentTool === 'select') {
           viewport.style.cursor = hovering ? 'pointer' : 'default';
         } else if (currentTool === 'pan') {
           viewport.style.cursor = hovering ? 'pointer' : '';
@@ -1699,13 +1718,20 @@ export function MapWorkspace({
     const disableDoubleClick = LINE_DRAW_TOOLS.has(tool) || CUSTOM_TOOLS.has(tool);
     for (const interaction of map.getInteractions().getArray()) {
       if (interaction instanceof DragPan) {
-        interaction.setActive(tool === 'pan');
+        interaction.setActive(tool === 'pan' || spaceHeld);
       }
       if (interaction instanceof DoubleClickZoom) {
-        interaction.setActive(!disableDoubleClick);
+        interaction.setActive(!disableDoubleClick && !spaceHeld);
       }
     }
-  }, [mapGeneration, mapReady, tool]);
+  }, [mapGeneration, mapReady, spaceHeld, tool]);
+
+  useEffect(() => {
+    drawRef.current?.setActive(!spaceHeld);
+    modifyRef.current?.setActive(
+      !spaceHeld && tool === 'select' && selectedCountRef.current > 0
+    );
+  }, [mapGeneration, spaceHeld, tool]);
 
   useEffect(() => {
     modifyRef.current?.setActive(tool === 'select' && selectedCountRef.current > 0);
@@ -1732,6 +1758,14 @@ export function MapWorkspace({
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (!spaceHeldRef.current) {
+          spaceHeldRef.current = true;
+          setSpaceHeld(true);
+        }
         return;
       }
       const mod = event.ctrlKey || event.metaKey;
@@ -1785,7 +1819,23 @@ export function MapWorkspace({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') {
+        spaceHeldRef.current = false;
+        setSpaceHeld(false);
+      }
+    };
+    const onBlur = () => {
+      spaceHeldRef.current = false;
+      setSpaceHeld(false);
+    };
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [searchOpen, selectFeature, setTool]);
 
   const undo = useCallback(() => {

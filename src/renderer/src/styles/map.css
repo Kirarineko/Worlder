@@ -89,6 +89,92 @@
   color: var(--orange);
 }
 
+.map-section-label {
+  font-size: 9.5px;
+  color: var(--text-faint);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 9px 3px;
+}
+
+.map-primary-section {
+  flex: 0 0 auto;
+}
+
+.map-primary-badge {
+  flex: 0 0 auto;
+  font-size: 8.5px;
+  color: var(--accent-strong);
+  background: rgba(10, 132, 255, 0.14);
+  border: 1px solid rgba(10, 132, 255, 0.24);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.map-section-divider {
+  flex: 0 0 auto;
+  height: 1px;
+  margin: 5px 9px;
+  background: var(--border);
+}
+
+.map-pinned-section {
+  flex: 0 0 auto;
+}
+
+.map-pinned-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 8px 6px;
+}
+
+.map-pinned-card {
+  width: 66px;
+  flex: 0 0 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  min-width: 0;
+}
+
+.map-pinned-card:hover {
+  background: var(--surface-hover);
+}
+
+.map-pinned-card.active {
+  background: var(--surface-active);
+  border-color: rgba(10, 132, 255, 0.22);
+}
+
+.map-pinned-card .map-thumb {
+  width: 50px;
+  height: 34px;
+  flex: 0 0 34px;
+}
+
+.map-pinned-title {
+  width: 100%;
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-pinned-card.active .map-pinned-title {
+  color: var(--text-primary);
+}
+
+.map-pinned-card.has-error .map-pinned-title {
+  color: var(--orange);
+}
+
 .map-layer-panel {
   flex: 0 0 auto;
   max-height: 42%;

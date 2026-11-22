@@ -16,7 +16,8 @@ import type {
   RenameEntryInput,
   RenameMapInput,
   SaveMapLayerInput,
-  UpdateMapMetaInput
+  UpdateMapMetaInput,
+  UpdateMapOrganizationInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
 import { SettingsService } from './settings';
@@ -361,6 +362,19 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       name: requireString(value.name, 'name')
     };
     return workspace.world.renameMap(request);
+  });
+
+  register(IPC.updateMapOrganization, async (input) => {
+    const value = requireObject(input, 'input');
+    const request: UpdateMapOrganizationInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      primaryMapId:
+        typeof value.primaryMapId === 'string' && value.primaryMapId.trim()
+          ? value.primaryMapId
+          : null,
+      pinnedMapIds: requireStringArray(value.pinnedMapIds, 'pinnedMapIds')
+    };
+    return workspace.world.updateMapOrganization(request);
   });
 
   register(IPC.pickMapImage, async () => {
