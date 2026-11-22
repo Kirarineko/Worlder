@@ -1,4 +1,4 @@
-import { BookOpenText, ChevronRight, GitBranch, Search, Settings } from 'lucide-react';
+import { ChevronRight, GitBranch, Search, Settings } from 'lucide-react';
 import type { OpenTab, Panel } from '../state/types';
 import type { WorldInfo } from '@shared/types';
 
@@ -55,7 +55,6 @@ export function TitleBar({
           onClick={onToggleHome}
           title="世界概览"
         >
-          <BookOpenText size={20} strokeWidth={1.7} />
           <span>Worlder</span>
         </button>
       </div>
