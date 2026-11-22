@@ -11,8 +11,12 @@ import type {
   CreateTaxonInput,
   CreateTaxonNoteInput,
   HistoryEra,
+  MapFeature,
   PreferencesPatch,
-  RenameEntryInput
+  RenameEntryInput,
+  RenameMapInput,
+  SaveMapLayerInput,
+  UpdateMapMetaInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
 import { SettingsService } from './settings';
@@ -71,6 +75,13 @@ function optionalNumber(value: unknown, field: string): number | null {
     }
   }
   throw new AppError('INVALID_ARGUMENT', `${field} 必须是数字`);
+}
+
+function requireNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new AppError('INVALID_ARGUMENT', `${field} 必须是数字`);
+  }
+  return value;
 }
 
 function requireObject(value: unknown, field: string): Record<string, unknown> {
@@ -275,6 +286,123 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
           : null
     };
     return workspace.world.createHistoryEvent(event);
+  });
+
+  register(IPC.listMaps, async (sectionId) =>
+    workspace.world.listMaps(requireString(sectionId, 'sectionId'))
+  );
+
+  register(IPC.readMap, async (sectionId, slug) =>
+    workspace.world.readMap(
+      requireString(sectionId, 'sectionId'),
+      requireString(slug, 'slug')
+    )
+  );
+
+  register(IPC.createMap, async (input) => {
+    const value = requireObject(input, 'input');
+    return workspace.world.createMap({
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      name: requireString(value.name, 'name'),
+      imagePath: requireString(value.imagePath, 'imagePath')
+    });
+  });
+
+  register(IPC.saveMapLayer, async (input) => {
+    const value = requireObject(input, 'input');
+    if (!Array.isArray(value.features)) {
+      throw new AppError('INVALID_ARGUMENT', 'features 必须是数组');
+    }
+    const layer: SaveMapLayerInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      slug: requireString(value.slug, 'slug'),
+      layerId: requireString(value.layerId, 'layerId'),
+      features: value.features as MapFeature[]
+    };
+    return workspace.world.saveMapLayer(layer);
+  });
+
+  register(IPC.updateMapMeta, async (input) => {
+    const value = requireObject(input, 'input');
+    const patch: UpdateMapMetaInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      slug: requireString(value.slug, 'slug')
+    };
+    if (value.title !== undefined) {
+      patch.title = requireString(value.title, 'title');
+    }
+    if (value.zoom !== undefined) {
+      const zoom = requireObject(value.zoom, 'zoom');
+      patch.zoom = {
+        ...(zoom.min !== undefined ? { min: requireNumber(zoom.min, 'zoom.min') } : {}),
+        ...(zoom.max !== undefined ? { max: requireNumber(zoom.max, 'zoom.max') } : {})
+      };
+    }
+    if (value.layers !== undefined) {
+      if (!Array.isArray(value.layers)) {
+        throw new AppError('INVALID_ARGUMENT', 'layers 必须是数组');
+      }
+      patch.layers = value.layers.map((item, index) => {
+        const layer = requireObject(item, `layers[${index}]`);
+        return {
+          id: requireString(layer.id, `layers[${index}].id`),
+          visible: layer.visible !== false
+        };
+      });
+    }
+    return workspace.world.updateMapMeta(patch);
+  });
+
+  register(IPC.renameMap, async (input) => {
+    const value = requireObject(input, 'input');
+    const request: RenameMapInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      slug: requireString(value.slug, 'slug'),
+      name: requireString(value.name, 'name')
+    };
+    return workspace.world.renameMap(request);
+  });
+
+  register(IPC.pickMapImage, async () => {
+    if (!workspace.world.isOpen) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    const win = focusWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择地图底图',
+      buttonLabel: '选择底图',
+      properties: ['openFile'],
+      filters: [
+        { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }
+      ]
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return workspace.world.mapImageInfo(result.filePaths[0] as string);
+  });
+
+  register(IPC.pickMapDoc, async () => {
+    if (!workspace.world.isOpen) {
+      throw new AppError('NO_WORLD', '尚未打开世界');
+    }
+    const win = focusWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择关联文档',
+      buttonLabel: '关联',
+      properties: ['openFile'],
+      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return workspace.world.toWorldFilePath(result.filePaths[0] as string);
   });
 
   register(IPC.readFile, async (path) => workspace.world.readFile(requireString(path, 'path')));

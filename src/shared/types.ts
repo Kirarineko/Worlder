@@ -135,6 +135,145 @@ export interface CreateTaxonNoteResult {
   created: boolean;
 }
 
+export type MapLayerType = 'features' | 'strokes';
+
+export interface MapLayerConfig {
+  id: string;
+  type: MapLayerType;
+  file: string;
+  visible: boolean;
+  label?: string;
+}
+
+export type MapCoordinate = [number, number];
+
+export type MapGeometryType =
+  | 'Point'
+  | 'MultiPoint'
+  | 'LineString'
+  | 'MultiLineString'
+  | 'Polygon'
+  | 'MultiPolygon';
+
+export interface MapGeometry {
+  type: MapGeometryType;
+  coordinates: unknown;
+}
+
+export interface MapFeature {
+  type: 'Feature';
+  id?: string;
+  geometry: MapGeometry;
+  properties: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface MapImageTransform {
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface MapImageInfo {
+  path: string;
+  width: number;
+  height: number;
+  transform: MapImageTransform;
+}
+
+export interface MapExtent {
+  width: number;
+  height: number;
+}
+
+export interface MapZoom {
+  min: number;
+  max: number;
+}
+
+export interface MapSummary {
+  id: string;
+  slug: string;
+  title: string;
+  path: string;
+  mapPath: string;
+  imagePath: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  extent: MapExtent;
+  featureCount: number;
+  pointCount: number;
+  lineCount: number;
+  layerCount: number;
+  error: string | null;
+  warnings: string[];
+}
+
+export interface MapLayer extends MapLayerConfig {
+  features: MapFeature[];
+  error: string | null;
+}
+
+export interface MapDetail extends MapSummary {
+  type: 'image';
+  image: MapImageInfo | null;
+  zoom: MapZoom;
+  layers: MapLayer[];
+}
+
+export interface MapSnapshot {
+  sectionId: string;
+  maps: MapSummary[];
+  warnings: string[];
+}
+
+export interface PickMapImageResult {
+  path: string;
+  name: string;
+  width: number;
+  height: number;
+  size: number;
+}
+
+export interface CreateMapInput {
+  sectionId: string;
+  name: string;
+  imagePath: string;
+}
+
+export interface CreateMapResult {
+  path: string;
+  mapPath: string;
+  slug: string;
+}
+
+export interface SaveMapLayerInput {
+  sectionId: string;
+  slug: string;
+  layerId: string;
+  features: MapFeature[];
+}
+
+export interface UpdateMapMetaInput {
+  sectionId: string;
+  slug: string;
+  title?: string;
+  zoom?: Partial<MapZoom>;
+  layers?: Array<{ id: string; visible: boolean }>;
+}
+
+export interface RenameMapInput {
+  sectionId: string;
+  slug: string;
+  name: string;
+}
+
+export interface RenameMapResult {
+  path: string;
+  slug: string;
+}
+
 export type HistoryEra = 'before' | 'after' | 'future' | 'unknown';
 
 export interface HistoryDate {

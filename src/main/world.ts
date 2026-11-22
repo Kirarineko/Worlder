@@ -9,7 +9,7 @@ import {
   stat,
   writeFile
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { shell } from 'electron';
 import { stringify } from 'yaml';
 import {
@@ -46,6 +46,8 @@ import type {
   CreateEntryInput,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
+  CreateMapInput,
+  CreateMapResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
@@ -60,18 +62,35 @@ import type {
   FileReadResult,
   HistoryEra,
   HistorySnapshot,
+  MapDetail,
+  MapSnapshot,
+  PickMapImageResult,
   RenameEntryInput,
+  RenameMapInput,
+  RenameMapResult,
+  SaveMapLayerInput,
   SearchMatch,
   SearchResponse,
   SectionEntry,
   SectionInfo,
   SectionPreset,
+  UpdateMapMetaInput,
   WorldConfig,
   WorldInfo,
   WorldSectionConfig
 } from '../shared/types';
 import { AppError } from './errors';
 import { createEntryId } from './ids';
+import { readImageFileDimensions } from './image-size';
+import {
+  createMap,
+  listMaps,
+  readMap as readMapDetail,
+  renameMap,
+  saveMapLayer,
+  updateMapMeta,
+  type MapSectionContext
+} from './maps';
 import { isImagePath, mimeForPath } from './mime';
 
 const PRESETS = new Set<SectionPreset>(['basic', 'character', 'city', 'history', 'creature', 'map']);
@@ -92,7 +111,8 @@ const OPTIONAL_DEFAULT_PRESETS = new Set<SectionPreset>([
   'character',
   'city',
   'creature',
-  'history'
+  'history',
+  'map'
 ]);
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
@@ -167,6 +187,13 @@ function defaultSections(): WorldSectionConfig[] {
       path: 'history',
       order: 4,
       calendar: 'date.json'
+    },
+    {
+      id: 'sec_map',
+      preset: 'map',
+      title: '地图',
+      path: '地图',
+      order: 5
     }
   ];
 }
@@ -561,7 +588,9 @@ export class WorldService {
             ? ['Creature']
             : base === 'history'
               ? ['历史', 'History']
-              : [];
+              : base === '地图'
+                ? ['maps', 'Map']
+                : [];
     const candidates = [base, ...fallbacks];
     return candidates.find((candidate) => !conflicts(candidate)) ?? null;
   }
@@ -680,6 +709,8 @@ export class WorldService {
           );
         } else if (section.preset === 'history') {
           entryCount = await this.countHistoryEvents(abs);
+        } else if (section.preset === 'map') {
+          entryCount = await this.countMaps(abs);
         } else if (section.preset === 'basic') {
           entryCount = await this.countFiles(abs);
         }
@@ -719,6 +750,24 @@ export class WorldService {
     };
     await walk(dir);
     return count;
+  }
+
+  private async countMaps(dir: string): Promise<number> {
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      let count = 0;
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || isSkipped(entry.name)) {
+          continue;
+        }
+        if (existsSync(join(dir, entry.name, 'map.json'))) {
+          count += 1;
+        }
+      }
+      return count;
+    } catch {
+      return 0;
+    }
   }
 
   private async countEntryDirectories(dir: string): Promise<number> {
@@ -1533,6 +1582,86 @@ export class WorldService {
       );
     }
     return { path: targetRel, notePath, created: true };
+  }
+
+  private async mapContext(sectionId: string): Promise<MapSectionContext> {
+    const { section, abs } = await this.sectionRoot(sectionId);
+    if (section.preset !== 'map') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是地图板块');
+    }
+    return {
+      root: this.root,
+      realRoot: this.realRoot ?? this.root,
+      section,
+      abs
+    };
+  }
+
+  async listMaps(sectionId: string): Promise<MapSnapshot> {
+    return listMaps(await this.mapContext(sectionId));
+  }
+
+  async readMap(sectionId: string, slug: string): Promise<MapDetail> {
+    return readMapDetail(await this.mapContext(sectionId), slug);
+  }
+
+  async createMap(input: CreateMapInput): Promise<CreateMapResult> {
+    const nameError = validateEntryName(input.name.trim());
+    if (nameError) {
+      throw new AppError('NAME_INVALID', nameError);
+    }
+    return createMap(await this.mapContext(input.sectionId), input);
+  }
+
+  async saveMapLayer(input: SaveMapLayerInput): Promise<void> {
+    return saveMapLayer(await this.mapContext(input.sectionId), input);
+  }
+
+  async updateMapMeta(input: UpdateMapMetaInput): Promise<void> {
+    return updateMapMeta(await this.mapContext(input.sectionId), input);
+  }
+
+  async renameMap(input: RenameMapInput): Promise<RenameMapResult> {
+    return renameMap(await this.mapContext(input.sectionId), input);
+  }
+
+  async mapImageInfo(absInput: string): Promise<PickMapImageResult> {
+    const path = resolve(absInput);
+    let info;
+    try {
+      info = await stat(path);
+    } catch {
+      throw new AppError('MAP_IMAGE_MISSING', '找不到选择的底图');
+    }
+    if (!info.isFile()) {
+      throw new AppError('MAP_IMAGE_INVALID', '底图不是文件');
+    }
+    const extension = extname(path).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(extension)) {
+      throw new AppError('MAP_IMAGE_INVALID', '底图只支持 PNG, JPG, WebP 和 GIF');
+    }
+    const dimensions = await readImageFileDimensions(path);
+    return {
+      path,
+      name: basename(path),
+      width: dimensions.width,
+      height: dimensions.height,
+      size: info.size
+    };
+  }
+
+  async toWorldFilePath(absInput: string): Promise<string> {
+    const abs = resolve(absInput);
+    const real = await realpath(abs).catch(() => {
+      throw new AppError('PATH_NOT_FOUND', '找不到这个文件');
+    });
+    const root = this.realRoot ?? (await realpath(this.root));
+    if (!isWithin(root, real)) {
+      throw new AppError('PATH_ESCAPE', '文件不在世界目录内');
+    }
+    const rel = toPosixPath(relative(root, real));
+    this.sectionByPath(rel);
+    return rel;
   }
 
   async updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo> {

@@ -24,6 +24,8 @@ vi.mock('electron', () => ({
 import { WorldService } from '../src/main/world';
 
 const dirs: string[] = [];
+const PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2ZQAAAABJRU5ErkJggg==';
 
 async function makeRoot(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'worlder-world-'));
@@ -37,12 +39,12 @@ afterEach(async () => {
 });
 
 describe('WorldService', () => {
-  it('creates and opens a world with basic, character, city, creature and history sections', async () => {
+  it('creates and opens a world with basic, character, city, creature, history and map sections', async () => {
     const root = await makeRoot();
     const service = new WorldService();
     const info = await service.create(root);
 
-    expect(info.sections).toHaveLength(5);
+    expect(info.sections).toHaveLength(6);
     expect(info.sections[0]).toMatchObject({
       id: 'sec_basic',
       preset: 'basic',
@@ -87,6 +89,16 @@ describe('WorldService', () => {
       implemented: true,
       entryCount: 0
     });
+    expect(info.sections[5]).toMatchObject({
+      id: 'sec_map',
+      preset: 'map',
+      title: '地图',
+      path: '地图',
+      implemented: true,
+      entryCount: 0
+    });
+    expect(existsSync(join(root, '历史'))).toBe(false);
+    expect(existsSync(join(root, '地图'))).toBe(true);
     expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
     expect(existsSync(join(root, 'history', '元年后'))).toBe(true);
     expect(existsSync(join(root, 'history', '未来'))).toBe(true);
@@ -97,7 +109,7 @@ describe('WorldService', () => {
     const reopened = new WorldService();
     const reopenedInfo = await reopened.open(root);
     expect(reopenedInfo.title).toBe(info.title);
-    expect(reopenedInfo.sections).toHaveLength(5);
+    expect(reopenedInfo.sections).toHaveLength(6);
   });
 
   it('creates and lists character and city card entries', async () => {
@@ -615,7 +627,7 @@ describe('WorldService', () => {
     expect(entries.find((entry) => entry.dirName === '坏档案')?.error).toBeTruthy();
   });
 
-  it('adds missing character, city, creature and history sections when opening an older world', async () => {
+  it('adds missing character, city, creature, history and map sections when opening an older world', async () => {
     const root = await makeRoot();
     await mkdir(join(root, '基础'));
     await writeFile(
@@ -636,12 +648,14 @@ describe('WorldService', () => {
       'character',
       'city',
       'creature',
-      'history'
+      'history',
+      'map'
     ]);
     expect(info.sections.find((item) => item.preset === 'character')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'city')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'creature')?.exists).toBe(true);
     expect(info.sections.find((item) => item.preset === 'history')?.exists).toBe(true);
+    expect(info.sections.find((item) => item.preset === 'map')?.exists).toBe(true);
     expect(existsSync(join(root, 'history', '元年前'))).toBe(true);
     expect(existsSync(join(root, 'history', 'date.json'))).toBe(true);
     expect(existsSync(join(root, '生物'))).toBe(true);
@@ -654,7 +668,8 @@ describe('WorldService', () => {
       'character',
       'city',
       'creature',
-      'history'
+      'history',
+      'map'
     ]);
     expect(raw.sections.find((section) => section.preset === 'creature')?.levels).toEqual([
       '界',
@@ -724,6 +739,105 @@ describe('WorldService', () => {
     const info = await reopened.open(root);
     expect(info.title).toBe('新的世界名');
     expect(info.sections[0]?.title).toBe('设定');
+  });
+
+  it('creates, edits and renames image maps', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const imagePath = join(root, 'source.png');
+    await writeFile(imagePath, Buffer.from(PNG_1X1, 'base64'));
+
+    const created = await service.createMap({
+      sectionId: 'sec_map',
+      name: '世界地图',
+      imagePath
+    });
+    expect(created).toMatchObject({
+      path: '地图/世界地图',
+      mapPath: '地图/世界地图/map.json',
+      slug: '世界地图'
+    });
+    expect(existsSync(join(root, '地图', '世界地图', 'map.json'))).toBe(true);
+    expect(existsSync(join(root, '地图', '世界地图', 'base.png'))).toBe(true);
+    expect(existsSync(join(root, '地图', '世界地图', 'layers', 'cities.geojson'))).toBe(true);
+    expect(existsSync(join(root, '地图', '世界地图', 'strokes', 'contours.geojson'))).toBe(true);
+
+    const snapshot = await service.listMaps('sec_map');
+    expect(snapshot.maps).toHaveLength(1);
+    expect(snapshot.maps[0]).toMatchObject({
+      title: '世界地图',
+      slug: '世界地图',
+      imagePath: '地图/世界地图/base.png',
+      imageWidth: 1,
+      imageHeight: 1,
+      featureCount: 0,
+      error: null
+    });
+
+    const detail = await service.readMap('sec_map', '世界地图');
+    expect(detail.layers).toHaveLength(10);
+    expect(detail.zoom).toEqual({ min: 0, max: 8 });
+    expect(detail.layers.find((layer) => layer.id === 'cities')?.features).toEqual([]);
+
+    await service.saveMapLayer({
+      sectionId: 'sec_map',
+      slug: '世界地图',
+      layerId: 'cities',
+      features: [
+        {
+          type: 'Feature',
+          id: 'city_1',
+          geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+          properties: { kind: 'city', class: 'capital', name: '银城' }
+        }
+      ]
+    });
+    const updated = await service.readMap('sec_map', '世界地图');
+    expect(updated.featureCount).toBe(1);
+    expect(updated.pointCount).toBe(1);
+    expect(updated.layers.find((layer) => layer.id === 'cities')?.features[0]).toMatchObject({
+      id: 'city_1',
+      properties: { name: '银城' }
+    });
+
+    await service.updateMapMeta({
+      sectionId: 'sec_map',
+      slug: '世界地图',
+      title: '主大陆',
+      layers: [{ id: 'cities', visible: false }]
+    });
+    const meta = await service.readMap('sec_map', '世界地图');
+    expect(meta.title).toBe('主大陆');
+    expect(meta.layers.find((layer) => layer.id === 'cities')?.visible).toBe(false);
+
+    const renamed = await service.renameMap({
+      sectionId: 'sec_map',
+      slug: '世界地图',
+      name: '主大陆'
+    });
+    expect(renamed).toEqual({ path: '地图/主大陆', slug: '主大陆' });
+    expect(existsSync(join(root, '地图', '主大陆', 'map.json'))).toBe(true);
+    const info = await service.info();
+    expect(info.sections.find((section) => section.preset === 'map')?.entryCount).toBe(1);
+  });
+
+  it('reports broken map documents and missing images', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const imagePath = join(root, 'source.png');
+    await writeFile(imagePath, Buffer.from(PNG_1X1, 'base64'));
+    await service.createMap({ sectionId: 'sec_map', name: '破损地图', imagePath });
+    await rm(join(root, '地图', '破损地图', 'base.png'));
+    const detail = await service.readMap('sec_map', '破损地图');
+    expect(detail.imagePath).toBeNull();
+    expect(detail.warnings.join(' ')).toContain('底图缺失');
+
+    await mkdir(join(root, '地图', '没有配置'));
+    const snapshot = await service.listMaps('sec_map');
+    expect(snapshot.maps.find((map) => map.slug === '没有配置')?.error).toContain('map.json');
+    await expect(service.readMap('sec_map', '../')).rejects.toThrow();
   });
 
   it('rejects paths outside the world or outside sections', async () => {

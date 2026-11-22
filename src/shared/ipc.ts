@@ -13,6 +13,14 @@ export const IPC = {
   createTaxon: 'world:create-taxon',
   createTaxonNote: 'world:create-taxon-note',
   updateCreatureLevels: 'world:update-creature-levels',
+  listMaps: 'world:list-maps',
+  readMap: 'world:read-map',
+  createMap: 'world:create-map',
+  saveMapLayer: 'world:save-map-layer',
+  updateMapMeta: 'world:update-map-meta',
+  renameMap: 'world:rename-map',
+  pickMapImage: 'world:pick-map-image',
+  pickMapDoc: 'world:pick-map-doc',
   listHistoryEvents: 'world:list-history-events',
   createHistoryEvent: 'world:create-history-event',
   readFile: 'world:read-file',
@@ -60,5 +68,6 @@ export const SECTION_IMPLEMENTED = new Set([
   'character',
   'city',
   'creature',
-  'history'
+  'history',
+  'map'
 ]);

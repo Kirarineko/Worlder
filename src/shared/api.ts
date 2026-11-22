@@ -5,6 +5,8 @@ import type {
   CreateEntryInput,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
+  CreateMapInput,
+  CreateMapResult,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
@@ -21,9 +23,16 @@ import type {
   GitIdentity,
   GitStatusData,
   HistorySnapshot,
+  MapDetail,
+  MapSnapshot,
+  PickMapImageResult,
   RenameEntryInput,
+  RenameMapInput,
+  RenameMapResult,
+  SaveMapLayerInput,
   SearchResponse,
   SectionEntry,
+  UpdateMapMetaInput,
   WorldChangeEvent,
   WorldInfo,
   AppPreferences,
@@ -45,6 +54,14 @@ export interface WorlderApi {
   createTaxon(input: CreateTaxonInput): Promise<CreateTaxonResult>;
   createTaxonNote(input: CreateTaxonNoteInput): Promise<CreateTaxonNoteResult>;
   updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo>;
+  listMaps(sectionId: string): Promise<MapSnapshot>;
+  readMap(sectionId: string, slug: string): Promise<MapDetail>;
+  createMap(input: CreateMapInput): Promise<CreateMapResult>;
+  saveMapLayer(input: SaveMapLayerInput): Promise<void>;
+  updateMapMeta(input: UpdateMapMetaInput): Promise<void>;
+  renameMap(input: RenameMapInput): Promise<RenameMapResult>;
+  pickMapImage(): Promise<PickMapImageResult | null>;
+  pickMapDoc(): Promise<string | null>;
   listHistoryEvents(sectionId: string): Promise<HistorySnapshot>;
   createHistoryEvent(input: CreateHistoryEventInput): Promise<CreateHistoryEventResult>;
   readFile(path: string): Promise<FileReadResult>;

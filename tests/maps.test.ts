@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MAP_KINDS,
+  emptyFeatureCollection,
+  mapFeatureClassMinZoom,
+  mapFeatureCounts,
+  mapFeatureDocPath,
+  mapFeatureLabel,
+  mapFeatureMatchesQuery,
+  mapFeaturePoint,
+  mapFeatureSubMaps,
+  newMapFeature,
+  sortMapFeatures
+} from '../src/shared/maps';
+import { readImageDimensions } from '../src/main/image-size';
+import type { MapFeature } from '../src/shared/types';
+
+function pointFeature(
+  name: string,
+  kind = 'city',
+  properties: Record<string, unknown> = {}
+): MapFeature {
+  return {
+    type: 'Feature',
+    id: `feature_${name}`,
+    geometry: { type: 'Point', coordinates: [120, 80] },
+    properties: { kind, name, ...properties }
+  };
+}
+
+describe('map helpers', () => {
+  it('creates point features with stable ids and editable defaults', () => {
+    const feature = newMapFeature('city', { type: 'Point', coordinates: [40, 50] });
+    expect(feature.id).toMatch(/^map_/);
+    expect(feature.properties).toMatchObject({ kind: 'city', class: 'city', name: '新城市' });
+    expect(feature.geometry).toEqual({ type: 'Point', coordinates: [40, 50] });
+
+    const other = newMapFeature('contour', { type: 'LineString', coordinates: [[0, 0], [10, 10]] });
+    expect(other.properties.kind).toBe('contour');
+    expect(MAP_KINDS.map((kind) => kind.kind)).toContain('landmark');
+  });
+
+  it('derives labels, points and class zoom limits', () => {
+    const capital = pointFeature('银城', 'city', { class: 'capital' });
+    expect(mapFeatureLabel(capital)).toBe('银城');
+    expect(mapFeaturePoint(capital)).toEqual([120, 80]);
+    expect(mapFeatureClassMinZoom(capital)).toBe(0);
+
+    const village = pointFeature('小村', 'city', { class: 'village' });
+    expect(mapFeatureClassMinZoom(village)).toBe(5);
+
+    const line = pointFeature('商路', 'road', { class: 'main' });
+    line.geometry = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [100, 40],
+        [200, 60]
+      ]
+    };
+    expect(mapFeaturePoint(line)).toEqual([100, 30]);
+  });
+
+  it('matches queries and rejects unsafe document paths', () => {
+    const feature = pointFeature('银城', 'city', {
+      doc: 'City/银城/基础档案.md',
+      aliases: ['月牙城']
+    });
+    expect(mapFeatureMatchesQuery(feature, '银城')).toBe(true);
+    expect(mapFeatureMatchesQuery(feature, '月牙城')).toBe(true);
+    expect(mapFeatureMatchesQuery(feature, 'City/')).toBe(true);
+    expect(mapFeatureMatchesQuery(feature, '不存在')).toBe(false);
+    expect(mapFeatureDocPath(feature)).toBe('City/银城/基础档案.md');
+
+    const unsafe = pointFeature('坏路径', 'landmark', { doc: '../secret.md' });
+    expect(mapFeatureDocPath(unsafe)).toBeNull();
+    const absolute = pointFeature('绝对路径', 'landmark', { doc: 'C:/secret.md' });
+    expect(mapFeatureDocPath(absolute)).toBeNull();
+  });
+
+  it('keeps valid submaps and counts feature geometry', () => {
+    const feature = pointFeature('银城', 'city', {
+      subMaps: [
+        { mapId: 'map_1', label: '城区' },
+        { mapId: '', label: '无效' },
+        { mapId: 'map_2' }
+      ]
+    });
+    expect(mapFeatureSubMaps(feature)).toEqual([
+      { mapId: 'map_1', label: '城区' },
+      { mapId: 'map_2', label: '' }
+    ]);
+
+    const collection = emptyFeatureCollection([
+      feature,
+      pointFeature('王宫', 'landmark'),
+      {
+        type: 'Feature',
+        id: 'line_1',
+        geometry: { type: 'LineString', coordinates: [[0, 0], [10, 10]] },
+        properties: { kind: 'road' }
+      }
+    ]);
+    expect(mapFeatureCounts(collection.features)).toEqual({ total: 3, points: 2, lines: 1 });
+    expect(sortMapFeatures(collection.features).map((item) => item.id)).toEqual([
+      'feature_王宫',
+      'feature_银城',
+      'line_1'
+    ]);
+  });
+});
+
+describe('image dimensions', () => {
+  it('reads PNG dimensions', () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2ZQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    expect(readImageDimensions(png)).toEqual({ width: 1, height: 1, format: 'png' });
+  });
+
+  it('reads GIF dimensions', () => {
+    const gif = Buffer.alloc(16);
+    gif.write('GIF89a', 0, 'ascii');
+    gif.writeUInt16LE(320, 6);
+    gif.writeUInt16LE(200, 8);
+    expect(readImageDimensions(gif)).toEqual({ width: 320, height: 200, format: 'gif' });
+  });
+
+  it('reads JPEG dimensions', () => {
+    const jpeg = Buffer.from([
+      0xff, 0xd8,
+      0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+      0xff, 0xc0, 0x00, 0x11, 0x08,
+      0x00, 0xc8,
+      0x01, 0x2c,
+      0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xff, 0xd9
+    ]);
+    expect(readImageDimensions(jpeg)).toEqual({ width: 300, height: 200, format: 'jpeg' });
+  });
+
+  it('returns null for unknown data', () => {
+    expect(readImageDimensions(Buffer.from('not an image'))).toBeNull();
+  });
+});
