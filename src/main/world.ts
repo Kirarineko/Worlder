@@ -1699,20 +1699,6 @@ export class WorldService {
     };
   }
 
-  async toWorldFilePath(absInput: string): Promise<string> {
-    const abs = resolve(absInput);
-    const real = await realpath(abs).catch(() => {
-      throw new AppError('PATH_NOT_FOUND', '找不到这个文件');
-    });
-    const root = this.realRoot ?? (await realpath(this.root));
-    if (!isWithin(root, real)) {
-      throw new AppError('PATH_ESCAPE', '文件不在世界目录内');
-    }
-    const rel = toPosixPath(relative(root, real));
-    this.sectionByPath(rel);
-    return rel;
-  }
-
   async updateCreatureLevels(sectionId: string, levels: string[]): Promise<WorldInfo> {
     const config = this.worldConfig;
     const section = config.sections.find((item) => item.id === sectionId);

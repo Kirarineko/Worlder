@@ -21,7 +21,6 @@ export const IPC = {
   updateMapOrganization: 'world:update-map-organization',
   renameMap: 'world:rename-map',
   pickMapImage: 'world:pick-map-image',
-  pickMapDoc: 'world:pick-map-doc',
   listHistoryEvents: 'world:list-history-events',
   createHistoryEvent: 'world:create-history-event',
   readFile: 'world:read-file',

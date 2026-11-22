@@ -63,7 +63,6 @@ export interface WorlderApi {
   updateMapOrganization(input: UpdateMapOrganizationInput): Promise<WorldInfo>;
   renameMap(input: RenameMapInput): Promise<RenameMapResult>;
   pickMapImage(): Promise<PickMapImageResult | null>;
-  pickMapDoc(): Promise<string | null>;
   listHistoryEvents(sectionId: string): Promise<HistorySnapshot>;
   createHistoryEvent(input: CreateHistoryEventInput): Promise<CreateHistoryEventResult>;
   readFile(path: string): Promise<FileReadResult>;

@@ -68,7 +68,8 @@ import type {
   MapGeometry,
   MapGeometryType,
   MapLayer,
-  MapSummary
+  MapSummary,
+  SectionInfo
 } from '@shared/types';
 import { assetUrl } from '@shared/api';
 import { asString } from '@shared/entries';
@@ -86,6 +87,7 @@ import {
   newMapFeatureId
 } from '@shared/maps';
 import { MapInspector } from './MapInspector';
+import { DocumentPickerDialog } from './DocumentPickerDialog';
 import { registerFlushHandler } from '../state/saveRegistry';
 import { sampleBezier, type BezierDraftNode } from '../map/bezier';
 import { landmarkIconDataUrl, normalizeLandmarkIconColor } from '../map/icons';
@@ -95,13 +97,13 @@ import type { MapSelection, MapSelectionPatch, MapTool } from '../map/types';
 interface Props {
   detail: MapDetail;
   maps: MapSummary[];
+  sections: SectionInfo[];
   saving: boolean;
   updatedAt: number | null;
   onSaveLayer: (layerId: string, features: MapFeature[]) => Promise<void>;
   onOpenDoc: (path: string) => void;
   onOpenMap: (slug: string) => void;
   onRefresh: () => void;
-  onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
 interface LayerRef {
@@ -612,13 +614,13 @@ function distanceSquared(a: number[], b: number[]): number {
 export function MapWorkspace({
   detail,
   maps,
+  sections,
   saving,
   updatedAt,
   onSaveLayer,
   onOpenDoc,
   onOpenMap,
-  onRefresh,
-  onToast
+  onRefresh
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<OlMap | null>(null);
@@ -667,6 +669,7 @@ export function MapWorkspace({
   const [selectedSummary, setSelectedSummary] = useState<
     Array<{ id: string; name: string; kind: string }>
   >([]);
+  const [docPickerOpen, setDocPickerOpen] = useState(false);
   const [card, setCard] = useState<MapSelection | null>(null);
   const [cardPosition, setCardPosition] = useState({ x: 0, y: 0 });
   const [docSummary, setDocSummary] = useState('');
@@ -2092,16 +2095,9 @@ export function MapWorkspace({
     });
   }, []);
 
-  const pickDoc = useCallback(async () => {
-    try {
-      const path = await window.worlder.pickMapDoc();
-      if (path) {
-        updateSelected({ doc: path });
-      }
-    } catch (error) {
-      onToast(error instanceof Error ? error.message : String(error), 'error');
-    }
-  }, [onToast, updateSelected]);
+  const pickDoc = useCallback(() => {
+    setDocPickerOpen(true);
+  }, []);
 
   useEffect(() => {
     const doc = card?.doc;
@@ -2246,23 +2242,6 @@ export function MapWorkspace({
   return (
     <div className={`map-workspace${selected || selectedCount > 1 ? ' has-inspector' : ''}`}>
       <div className="map-stage">
-        <div className="map-stage-head">
-          <div className="map-stage-title">
-            <MapIcon size={15} />
-            <strong>{detail.title}</strong>
-            <span>
-              {detail.extent.width} x {detail.extent.height} · {detail.featureCount} 个要素
-            </span>
-            {!detail.imagePath && <span className="map-stage-warning">底图缺失</span>}
-          </div>
-          <div className="map-stage-actions">
-            <span className={`map-save-state${dirtyCount > 0 ? ' dirty' : ''}`}>{dirtyLabel}</span>
-            <button type="button" className="icon-button" title="刷新地图" onClick={onRefresh}>
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        </div>
-
         <div className="map-toolbar">
           {TOOL_GROUPS.map((group, index) => (
             <div className="map-tool-group" key={index}>
@@ -2341,6 +2320,13 @@ export function MapWorkspace({
             </button>
           </div>
           <span className="map-toolbar-spacer" />
+          {!detail.imagePath && <span className="map-stage-warning">底图缺失</span>}
+          <span className={`map-save-state${dirtyCount > 0 ? ' dirty' : ''}`}>
+            {dirtyLabel}
+          </span>
+          <button type="button" className="map-tool" title="刷新地图" onClick={onRefresh}>
+            <RefreshCw size={14} />
+          </button>
           <span className="map-toolbar-hint">
             {DRAFT_HINT[tool] ??
               (tool === 'select'
@@ -2532,7 +2518,7 @@ export function MapWorkspace({
           maps={maps}
           currentMapId={detail.id}
           onUpdate={updateSelected}
-          onPickDoc={() => void pickDoc()}
+          onPickDoc={pickDoc}
           onOpenDoc={onOpenDoc}
           onOpenMap={onOpenMap}
           onFocus={focusSelected}
@@ -2583,6 +2569,15 @@ export function MapWorkspace({
           </div>
         </aside>
       )}
+
+      <DocumentPickerDialog
+        open={docPickerOpen}
+        sections={sections}
+        currentPath={selected?.doc ?? ''}
+        onSelect={(path) => updateSelected({ doc: path })}
+        onClear={() => updateSelected({ doc: '' })}
+        onClose={() => setDocPickerOpen(false)}
+      />
     </div>
   );
 }

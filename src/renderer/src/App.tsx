@@ -971,6 +971,7 @@ export default function App() {
             key={`${map.id}:${ws.mapRevision}`}
             detail={map}
             maps={ws.mapSnapshot?.maps ?? []}
+            sections={world.sections}
             saving={ws.mapSaving}
             updatedAt={ws.mapUpdatedAt}
             onSaveLayer={(layerId, features) =>
@@ -979,7 +980,6 @@ export default function App() {
             onOpenDoc={(path) => void ws.openFile(path)}
             onOpenMap={(slug) => void ws.selectMap(section.id, slug)}
             onRefresh={() => void ws.reloadActiveMap()}
-            onToast={ws.pushToast}
           />
         );
       }

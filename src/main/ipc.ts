@@ -399,26 +399,6 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
     return workspace.world.mapImageInfo(result.filePaths[0] as string);
   });
 
-  register(IPC.pickMapDoc, async () => {
-    if (!workspace.world.isOpen) {
-      throw new AppError('NO_WORLD', '尚未打开世界');
-    }
-    const win = focusWindow();
-    const options: Electron.OpenDialogOptions = {
-      title: '选择关联文档',
-      buttonLabel: '关联',
-      properties: ['openFile'],
-      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
-    };
-    const result = win
-      ? await dialog.showOpenDialog(win, options)
-      : await dialog.showOpenDialog(options);
-    if (result.canceled || result.filePaths.length === 0) {
-      return null;
-    }
-    return workspace.world.toWorldFilePath(result.filePaths[0] as string);
-  });
-
   register(IPC.readFile, async (path) => workspace.world.readFile(requireString(path, 'path')));
 
   register(IPC.writeFile, async (path, content) =>
