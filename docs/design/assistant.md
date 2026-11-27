@@ -1,23 +1,38 @@
 # 内置助手与 AI 配置
 
 - **状态**: 设计草案
-- **日期**: 2026-11-15
-- **范围**: 左侧 AI 配置, 右侧内置 Harness 栏, DeepSeek Harness 运行时, 信任模型
+- **日期**: 2026-11-22
+- **范围**: 左侧 AI 配置, 右侧 Harness 栏, OpenCode V2 SDK 运行时, 权限与系统提示词
 - **相关**: [文档管理总览](document-management.md), [Git 面板](git.md), [ADR-0002](../adr/0002-ai-integration.md), [地图数据模型](map-model.md)
+
+## 总览
+
+- AI 运行时使用 OpenCode V2 SDK.
+- 不 fork OpenCode. 使用 `@opencode/sdk` 加服务端插件和自写 React UI.
+- 不使用 OpenCode TUI 和 desktop.
+- 不配置 MCP server, 不对外提供 MCP.
+- 保留 bash, 文件读写, 网络, subagent 等一般 coding agent 能力.
+- 只对 Git 做硬限制. 提交和 checkpoint 只在主进程.
+- 世界根目录和子目录的 `AGENTS.md` 默认加载.
+- 项目插件默认不加载; 用户明确信任后才启用.
 
 ## 阶段
 
-第一版:
+AI 第一版:
 
-- 只做左侧 `AI 配置`.
-- 主要服务 MCP 和模型 Provider 配置.
-- 不做右侧内置 Harness 栏.
-- 右侧栏只保留入口和占位状态.
+- 左侧 `AI 配置`.
+- OpenCode SDK 运行在 utility process, 随应用分发, 用户不需要安装 OpenCode.
+- 右侧 Harness 栏, 可以聊天, 带上下文, 显示工具调用, 审批, diff 和 subagent.
+- 系统提示词完全替换.
+- `AGENTS.md` 默认加载.
+- 项目插件信任提示, 未信任插件不加载.
+- World Operations 定制工具.
+- 领域写入的提案, diff, 接受/拒绝.
+- bash, 文件写入和网络工具的权限管理.
+- Git 命令和 `.git` 路径拦截.
+- 会话 checkpoint 和 OpenCode snapshot.
 
-后续:
-
-- 接入 DeepSeek Harness 核心.
-- 右侧栏按 Copilot 方式提供聊天, 上下文, 工具卡片, 提案, diff, 轨迹.
+`AI 第一版` 指第一个可用的 AI 版本, 可以拆成多个实现里程碑, 但不能跳过运行时, 右侧栏和权限闭环.
 
 ## 左侧 AI 配置
 
@@ -26,25 +41,34 @@
 内容:
 
 - Provider: DeepSeek, OpenAI 兼容接口, Anthropic, Gemini, Ollama, LM Studio.
+- 不接入 OpenCode Console 或自带订阅; 只使用用户自己的 Provider 和 Key.
 - 模型列表和默认模型.
 - API Key, Base URL. Key 只存主进程和系统钥匙串.
-- MCP Server 列表, 传输状态, 连接测试.
-- 审批策略:
-  - 只读命令自动.
-  - 写入, 删除, 网络, 访问世界外路径需要审批.
-  - 可以切换为全部审批. 全部自动作为高风险选项, 默认关闭.
+- OpenCode 运行时: 版本, 状态, 启动, 停止, 重启, 日志入口.
+- 系统提示词:
+  - 使用 Worlder 默认 prompt.
+  - 可以查看和编辑.
+  - 可以恢复默认.
+  - 保存前提示会影响所有会话.
+- 权限规则:
+  - 查看 OpenCode 当前规则.
+  - 调整 allow, ask, deny.
+  - Git 规则固定为 deny, 不允许在 UI 里放开.
 - 上下文开关:
   - 当前文档.
   - 选区.
   - 相关条目.
   - 地图视口.
-- 内置 Harness 状态: 未启用, 启动, 停止, 打开右侧栏.
+- 会话 checkpoint: 是否包含未跟踪文件, 保留时长, 清理方式.
+- OpenCode snapshot 开关和存储位置.
+- 插件信任: 当前世界发现的插件, 状态, 指纹, 撤销.
+- `AGENTS.md`: 默认加载, 可以查看加载了哪些文件.
 
-第一版即使不做内置 Harness, 也要保留 Provider 和 MCP 配置.
+配置面板不包含 MCP Server 列表, 传输状态和连接测试.
 
 ## 右侧 Harness 栏
 
-后续版本实现, 和 Copilot 一样:
+和 Copilot 一样:
 
 - 独立于左侧轨道, 在任何板块都可以打开.
 - 默认关闭, 从顶栏按钮或快捷键打开.
@@ -55,82 +79,202 @@
 
 - 顶部: 当前会话, 模型, 新会话, 历史, 关闭.
 - 上下文条: 当前文档, 选区, 地图视口, 相关条目.
-- 中间: 聊天流, 工具调用卡片, 提案卡片, diff, 接受/拒绝, 回滚.
+- 中间: 聊天流, 工具调用卡片, 审批卡片, 提案卡片, diff, 接受/拒绝, 回滚.
 - 底部: 输入框, 附加上下文, 模型选择, 发送/停止.
-- 详情抽屉: trajectory, 工具参数, 耗时, token.
+- 详情抽屉: trajectory, 工具参数, 耗时, token, subagent.
 
-右侧栏自己写 React UI, 不直接复用 DSH 的 Web UI.
+右侧栏自己写 React UI, 不直接复用 OpenCode 的 TUI 或 desktop.
 
-## DeepSeek Harness
+事件处理:
 
-- 内置 Harness 基于 DeepSeek Harness 核心, 不自行实现 Agent 循环.
-- DSH 采用 MIT 许可证, 和 Apache-2.0 兼容, 保留第三方许可证.
-- DSH 处于 developer preview, 会有 breaking changes.
-- 随应用附带固定版本, 不自动更新, 不追每个 DSH 版本.
-- 用户不需要安装 DSH 或 Node, 分发时直接带运行时.
-- 接入方式: utility process 加 SDK/JSON-RPC.
-- 主进程启动和停止 DSH, 分配内部端口和访问令牌.
-- 内部端口绑定 `127.0.0.1`, 不使用 3080, 端口冲突时自动换一个.
-- 渲染进程不直连 DSH, 只和主进程说话.
+- 事件流不补发. 打开右侧栏时先调 `session.context` 拉历史, 再订阅实时事件.
+- 流式文本, 工具调用, 权限请求, subagent 和错误都通过事件推送.
+- 工具卡片显示命令, cwd, 参数摘要和结果.
+- 权限卡片显示请求来源, 资源, 影响范围, 支持一次, 始终允许, 拒绝.
+- diff 卡片区分 "待审提案" 和 "已执行命令".
+
+## OpenCode SDK
+
+- 使用 `@opencode/sdk` 2.3.2, MIT 许可证.
+- SDK 在应用进程内启动, 不监听 HTTP 端口.
+- 运行在 Electron utility process, 崩溃不影响主应用.
+- 主进程启动和停止 SDK, 管理配置, 数据库路径, 密钥和日志.
+- 使用固定配置, 不把世界目录的 `opencode.json` 当作运行时配置; 只读取其中的插件清单用于信任提示. `.opencode` 插件不自动加载, `AGENTS.md` 由 Worlder 读取注入, 受信任插件显式传给 SDK.
+- 插件通过 IPC 调主进程 World Operations, 不在 utility process 里直接读写世界.
+- 渲染进程不直接连 SDK, 只和主进程说话.
 - 包一层 `AssistantRuntime`, 以后可以换实现.
-- feature flag, DSH 挂了不影响主应用启动.
-- DSH 自带 Web UI 和外部 server 不使用; 只走内部 SDK/JSON-RPC.
-- 打包时附带 DSH 许可证和第三方声明.
-- DSH 的模型适配是插件, DeepSeek 只是其中之一.
-- DSH 的 session log 和 trajectory 用于审计, 调试, 恢复.
-- DSH 的 headless 模式不使用. 不会把 Worlder 做成 headless.
+- feature flag, OpenCode 挂了不影响主应用启动.
+- 不使用 OpenCode GUI 插件或外部 server.
+- 固定版本, 不自动更新, 不追每个 OpenCode 版本.
+- 打包时附带 OpenCode 许可证和第三方声明.
+- OpenCode 的 provider 适配, session, permission, event 和 tool loop 直接复用.
+- OpenCode 的 session log 和事件用于 UI, 审计, 调试和恢复.
+- 不使用 OpenCode CLI, TUI 和 desktop. Worlder 仍然是 GUI 应用.
 
-## 更新与分发
+## 插件信任
 
-- DSH 版本随应用发布, 不自动更新.
-- 不追每个 DSH 版本, 只在需要修 bug, 安全, 模型兼容时升级.
-- 升级前跑回归: 工具调用, 审批, 会话恢复, 中断, 端口, 许可证.
-- 安装包包含 DSH runtime 和许可证, 不要求用户单独安装.
-- 安装包体积会增加; 安装或更新失败不影响主应用启动.
-- 端口和令牌由主进程管理, 用户不需要配置.
+- 打开世界时扫描 `.opencode/plugins` 和项目配置里的插件条目.
+- 默认禁用, 不 import, 不执行.
+- 发现插件时弹出信任提示, 显示名称, 路径, 版本或 hash, 来源, 并说明插件可以执行代码, 修改 prompt, 添加工具, 访问网络和文件系统.
+- 选项: 仅本次启用, 对此世界始终启用, 取消.
+- 信任按世界加插件指纹记录. 插件文件变化后重新提示.
+- 首版只支持世界目录内的本地插件. 插件路径必须解析到世界目录内, 拒绝符号链接逃逸. npm 包插件后续再支持.
+- 只有受信任的插件才传入 `OpenCode.create({ plugins: [...] })`.
+- Worlder 内置插件始终启用, 不需要用户信任.
+- 设置里可以查看和撤销信任.
+- 信任变更后重启 host, 确保插件加载或卸载.
+- 未信任插件不能通过项目配置绕过.
+- Host 使用独立配置目录, 不自动继承全局 OpenCode 插件.
+- 用 `config.project: false` 或等价配置关闭自动发现, 并在启动后检查已加载插件列表; 发现未信任插件立即停止 host.
+
+## AGENTS.md
+
+- 世界根目录和子目录的 `AGENTS.md` 默认加载.
+- 由 Worlder 读取后作为项目 instructions 注入, 不依赖 OpenCode 的项目配置发现.
+- `AGENTS.md` 路径必须解析到世界目录内, 拒绝符号链接逃逸.
+- 内容是项目说明, 不是 Worlder 的安全策略; 不能覆盖 Git 拦截和权限规则.
+- 仍可能包含提示注入. 工具权限和 Git 规则在模型外执行, 不依赖 `AGENTS.md` 遵守.
+- 配置面板可以查看加载了哪些 `AGENTS.md`.
+
+## 系统提示词
+
+分两层:
+
+1. `agents.<id>.system` 设置 Worlder agent 的基础 prompt. 它会替换 provider 的默认 prompt, 但项目 instructions, skills, references 仍会追加.
+2. `session.hook("context")` 在请求发出前拿到最终 system, messages 和 tools. 可以清空 `event.system` 后写入自己的 `SystemPart`.
+
+完全替换示例:
+
+```ts
+ctx.session.hook("context", (event) => {
+  event.system.length = 0
+  event.system.push({ type: "text", text: WORLDER_SYSTEM_PROMPT })
+})
+```
+
+需要覆盖的请求:
+
+- `context`: agent loop.
+- `compaction`: 上下文压缩.
+- `generate`: 临时生成.
+- `title`: 会话标题.
+
+只改 `context` 会让压缩和标题仍使用 OpenCode 默认 prompt.
+
+`compaction` 和 `generate` 也要带上必要的 `AGENTS.md` 和上下文, 否则压缩或临时生成会丢信息.
+
+注意事项:
+
+- `event.system` 是可变数组, 但每个 part 的结构要符合 `SystemPart`.
+- `context` hook 每次模型调用都会跑, 包括工具调用后的继续.
+- 如果历史里有 system message, 需要过滤 `event.messages`.
+- 清空 `event.system` 会同时移除 `AGENTS.md` 和 `instructions.entry` 注入的上下文. 完全替换时, 必须由 Worlder 把这些内容重新加入.
+- 推荐做法: 自定义 prompt 作为主 part, `AGENTS.md` 和当前上下文作为独立 part 加回, 不要依赖清空后的自动保留.
+- 完全替换后, 工具使用说明, 环境信息, 日期和安全约束都要自己写.
+- 不同 provider 对 system prompt 的处理不同, 要做回归.
+- `event.tools` 也可以增删, 用来限制或补充工具.
+- 这是插件 API, 不需要 fork.
+
+## 上下文注入
+
+- 当前文档, 选区, 地图视口, 相关条目通过 `session.instructions.entry.put` 按 key 更新.
+- 条目在下一步边界生效, 上下文压缩后仍会保留.
+- 只放结构化信息: 路径, 标题, 条目 ID, 选区范围, 地图 bbox.
+- 文档正文通过 World Operations 的 `read_document` 读取, 作为 tool 结果传入, 不拼进 system prompt.
+- 相关条目先传 ID 和摘要, 需要时再读取.
+- 用户手动附加的文件走 prompt attachments.
+- 如果使用完全替换 system prompt, `instructions.entry` 也会被清空; 需要在 hook 里重新加入, 或者改用自定义 prompt 组装.
+- `instructions.entry` 目前是 experimental API, 升级时重点回归.
 
 ## 工具
 
-内置 Harness 使用普通 harness 权限:
+OpenCode 内置工具:
 
-- Shell.
-- 文件读写.
+- bash 和 shell.
+- 文件读取, 写入, 编辑和 patch.
+- glob, grep.
 - 网络和 web search.
-- 后续定制工具: World Operations, 地图工具, 文档检索, 提案写入.
+- subagent, skill, command, question.
+
+自定义工具:
+
+- World Operations: 文档检索, 文档写入, 地图, 时间线, 一致性检查.
+- 提案写入: 生成 diff, 等待用户接受.
+- 地图工具: 查询区域, 添加地标, 描述区域.
 
 不允许:
 
-- AI 操作 Git.
-- AI 修改 `.git`, `.gitignore`, `.gitattributes`.
-- AI 调用 `git`, `gh` 等命令.
+- AI 执行 `git` 或 `gh`.
+- AI 读取或修改 `.git`, `.gitignore`, `.gitattributes`.
+- AI 创建提交, 分支, tag 或 push.
+- 配置 MCP server 或对外提供 MCP.
 
-World Operations 仍然是领域工具层. MCP 和内置 Harness 共用这一层, 但信任模型不同.
+World Operations 是 OpenCode 的定制工具. 它不导出 MCP, 也不对外提供 HTTP 接口.
 
-## 审批
+## 写入路径
 
-默认策略:
+领域写入:
 
-- 只读 shell 命令自动执行.
-- 写入, 删除, 网络, 访问世界外路径需要审批.
-- 设置可以切换为全部审批. 全部自动作为高风险选项, 默认关闭.
+1. AI 调用 World Operations.
+2. 服务层生成建议补丁.
+3. 右侧栏显示 diff.
+4. 用户接受后, 主进程落盘并提交.
+5. 拒绝后, 提案丢弃, 原因返回模型.
+
+直接写入:
+
+1. AI 通过 bash, edit, write 或 patch 修改工作区.
+2. OpenCode 权限规则决定是否暂停.
+3. 命令或编辑直接执行, 不逐条生成提案.
+4. OpenCode snapshot 记录每一步的文件变化.
+5. 会话结束展示完整变更, 支持整体回滚.
+
+两条路径必须在 UI 上分开显示. 不要把 bash 已经执行的写入伪装成待审提案.
+
+## 权限
+
+采用 OpenCode 默认权限体系:
+
+- 默认允许工具操作.
+- `.env` 等敏感文件按 OpenCode 默认规则询问.
+- 保留 shell, 文件编辑, 网络和 subagent.
+- 不添加自定义 shell scanner, 目录白名单或沙箱.
+- 设置界面可以查看和调整规则, 但底层由 OpenCode 执行.
+
+Git 规则:
+
+- `shell` 资源 `git *`, `gh *`: deny.
+- `read` 和 `edit` 资源 `.git/**`, `.gitignore`, `.gitattributes`: deny.
+- Git 提交, checkpoint, 分支, tag 和 push 只在主进程.
 
 审批 UI:
 
-- 显示命令, cwd, 影响范围.
-- 批准一次, 批准本会话, 拒绝.
+- 显示请求来源, 命令或路径, cwd, 影响范围.
+- 批准一次, 始终允许, 拒绝.
 - 拒绝后把原因返回给模型.
 - 记录审批日志.
+- "始终允许" 写入 OpenCode 的项目级 allow 规则, 但不会覆盖 Git deny.
 
 ## Git 防护
 
-- Shell 工具拦截 `git`, `gh`, `.git`, `.gitignore`, `.gitattributes`.
-- Git 操作只在主进程执行.
-- 不向 DSH 暴露 Git 凭据.
+- Shell 工具拦截 `git` 和 `gh` 命令; 文件工具拒绝 `.git`, `.gitignore`, `.gitattributes`.
+- Git 提交, 分支, tag 和 push 只在主进程执行.
+- 不向 OpenCode 暴露 Git 凭据.
 - 每次会话前, 主进程在临时 ref 上创建 checkpoint, 包含未跟踪文件.
 - 会话结束展示变更, 支持整体回滚.
 - Shell 的 cwd 固定在世界根目录.
 - Shell 环境不继承模型 API Key 和系统密钥.
-- DSH 遥测默认关闭.
+- 关闭 OpenCode 自动更新和遥测.
+
+OpenCode snapshot:
+
+- 每个模型步骤前后抓取工作区文件.
+- 使用 OpenCode 自己的内部 Git 对象库.
+- 不创建世界仓库的提交, 不移动分支, 不修改索引.
+- Snapshot 需要 Git 工作区; 世界不是 Git 仓库时只能回滚对话.
+- 可以和 Worlder 的会话 checkpoint 同时存在.
+- UI 要区分 "步骤回滚" 和 "会话回滚".
+- OpenCode 的 VCS 和 snapshot 是运行时内部能力, 不作为模型工具暴露.
 
 ## 残留风险
 
@@ -139,56 +283,75 @@ Git 不是完整安全网:
 - Git 只覆盖已跟踪文件. 未跟踪文件靠会话前 checkpoint.
 - 世界目录外的文件, 凭据, 浏览器数据, 网络外传, Git 管不了.
 - 有 shell 就能间接调用 Git, 例如通过 Python 或脚本. 命令拦截不是沙箱.
-- 真要硬隔离, 需要容器或只读 `.git` 的沙箱, 比普通 harness 重很多.
+- AI 拥有当前系统用户的权限. 这是接受的信任模型.
+- OpenCode snapshot 不覆盖进程, 服务, 网络资源和 Git 状态.
 
-按当前产品决策, 第一版内置 Harness 接受普通 harness 风险, 用 "拦截 Git, 会话 checkpoint, 危险命令审批" 作为最低护栏. 文档和 UI 要明确这些风险, 不能写成 "Git 能兜住一切".
+按当前产品决策, AI 第一版接受一般 coding agent 风险, 用 "Git 拦截, 会话 checkpoint, OpenCode snapshot, 权限规则" 作为护栏. 文档和 UI 要明确这些风险, 不能写成 "Git 能兜住一切".
 
-## 与 MCP 的边界
+## 单一信任模型
 
-- 外部 MCP 客户端只暴露领域工具, 保持严格安全模型.
-- 内置 Harness 是用户主动调用的本地 agent, 使用普通 harness 信任模型.
-- 两套信任模型分开, 不要把 MCP 的安全边界一起放宽.
-- ADR-0002 的安全要求需要按这个区分更新.
+- 只有 OpenCode 一条链路, 没有外部 MCP 客户端.
+- 所有工具调用走 OpenCode 的权限, 审计和日志.
+- 不另建一套内置安全层.
+- 以后若要增加外部集成, 必须新开 ADR, 重新设计边界.
+
+## 更新与分发
+
+- OpenCode 版本随应用发布, 不自动更新.
+- 不追每个版本, 只在需要修 bug, 安全, 模型兼容时升级.
+- 升级前跑回归: 工具调用, 系统提示词, 审批, Git 拦截, 会话恢复, 中断, 原生模块, 许可证.
+- 安装包包含 OpenCode runtime, 依赖和许可证, 不要求用户单独安装.
+- 安装包体积会增加; 安装或更新失败不影响主应用启动.
+- 配置和数据库由主进程管理, 用户不需要配置端口或令牌.
 
 ## 工作流
 
 1. 用户在左侧 AI 配置里选择 Provider, 模型, 填写 Key.
-2. 用户打开右侧 Harness.
-3. 主进程启动随应用附带的 DSH utility process, 分配内部端口和访问令牌.
-4. 渲染进程通过主进程发送消息, 上下文和审批.
-5. DSH 调用工具, 需要审批时暂停.
-6. 写操作生成提案, 右侧栏展示 diff.
-7. 用户接受后, 主进程落盘并创建 Git 检查点.
-8. 用户拒绝后, 提案丢弃, 原因返回模型.
-9. 会话结束, 主进程展示变更, 支持整体回滚.
+2. 打开世界时加载 `AGENTS.md`; 发现项目插件时弹出信任提示.
+3. 用户打开右侧 Harness.
+4. 主进程启动随应用附带的 OpenCode SDK utility process, 加载固定配置, Worlder 插件和已信任项目插件.
+5. 渲染进程通过主进程发送消息, 上下文和审批.
+6. OpenCode 调用工具, 需要审批时暂停.
+7. 领域写操作生成提案, 右侧栏展示 diff.
+8. 直接写入通过 bash 或 edit 执行, OpenCode snapshot 记录变化.
+9. 用户接受提案后, 主进程落盘并创建 Git 提交.
+10. 会话结束, 主进程展示变更, 支持整体回滚.
 
 ## 第一版不做
 
-- 右侧 Harness 栏.
-- DSH 运行时.
-- 自动批准所有命令.
-- 容器或沙箱隔离.
+- 分叉 OpenCode core.
+- OpenCode TUI 和 desktop.
+- MCP Server 和任何外部 Agent 协议.
+- 自定义沙箱或容器隔离.
+- npm 包插件和全局 OpenCode 插件.
+- 项目 `opencode.json` 的非插件配置.
 - 多 Agent 并行 UI.
-- 语音, 图片输入.
+- 语音和图片输入.
 
 ## 验收
 
 第一版:
 
 - 左侧 AI 配置可以配置 Provider, 模型, Key.
-- MCP Server 可以添加, 测试, 查看状态.
-- 审批策略可以设置.
-- 内置 Harness 显示未启用状态.
-
-后续:
-
+- 应用不提供 MCP 配置项, 不监听 MCP 端口.
+- OpenCode 可以启动, 停止, 重启, 显示版本和状态.
+- SDK 不监听 HTTP 端口.
+- `AGENTS.md` 默认加载.
+- 发现项目插件时弹出信任提示; 未信任插件不加载.
+- 插件信任按世界和指纹记录, 可以撤销.
+- 系统提示词可以完全替换, 且 context, compaction, generate, title 都生效.
+- bash, 文件编辑和网络工具可用.
+- 权限规则可以查看和调整.
 - 右侧栏可以打开, 关闭, 拖宽.
 - 聊天可以流式输出.
-- 工具调用和审批卡片可以显示.
-- 写操作可以 diff, 接受, 拒绝, 回滚.
-- Shell 命令审批可用.
-- Git 命令被拦截.
-- 会话 checkpoint 包含未跟踪文件.
-- DSH 随应用启动, 不需要用户安装.
-- 内部端口不是 3080, 每次启动有访问令牌, 渲染进程不直连.
-- DSH 崩溃不影响主应用.
+- 上下文条可以显示当前文档, 选区, 地图视口, 相关条目.
+- 工具调用, 审批卡片和 subagent 可以显示.
+- World Operations 定制工具可以调用.
+- 领域写操作可以 diff, 接受, 拒绝.
+- 直接写入可以通过 bash 或 edit 执行.
+- 会话 checkpoint 包含未跟踪文件, 可以整体回滚.
+- OpenCode snapshot 可以按步骤回滚.
+- Git 命令和 `.git` 路径被拦截.
+- OpenCode 随应用分发, 不需要用户安装.
+- OpenCode 版本固定 2.3.2, 许可证和第三方声明齐全.
+- OpenCode 崩溃不影响主应用.

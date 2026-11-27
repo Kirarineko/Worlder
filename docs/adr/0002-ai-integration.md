@@ -1,183 +1,311 @@
-# ADR-0002：AI 辅助创作的集成方式（内置 harness vs MCP）
+# ADR-0002: AI 辅助创作的集成方式 (OpenCode SDK)
 
-- **状态**：方向已确认 (MCP 先行, MCP 运行在主进程, 无 headless; 内置 Harness 基于 DeepSeek Harness, 后置); 详细方案待定, 尚未开工
-- **日期**：2026-11-15
-- **相关**：[ADR-0001 技术栈基线](0001-tech-stack.md)、[AGENTS.md](../../AGENTS.md)
+- **状态**: 方向已确认 (OpenCode V2 SDK 为唯一 AI 运行时, 不分叉, 不提供 MCP; 项目插件需显式信任, `AGENTS.md` 默认加载); 详细方案待定, 尚未开工
+- **日期**: 2026-11-15
+- **更新**: 2026-11-22
+- **相关**: [ADR-0001 技术栈基线](0001-tech-stack.md), [内置助手设计](../design/assistant.md), [AGENTS.md](../../AGENTS.md)
 
-## 决策更新（2026-11-15）
+## 决策更新 (2026-11-22)
 
-用户已确认以下方向：
+用户已确认以下方向:
 
-1. 第一阶段先做 MCP。
-2. MCP 与内置 harness 尽量共用同一套核心（World Operations）。
-3. 为内置 harness 提前预留接口，但不在第一阶段实现。
-4. MCP Server 运行在 Electron 主进程, 不提供 headless 模式或独立 CLI; 应用未运行时 MCP 不可用. 外部客户端只通过本机 Streamable HTTP 连接.
+1. AI 核心直接使用 OpenCode V2 SDK, 不再使用 DeepSeek Harness.
+2. 不 fork OpenCode. 使用 `@opencode/sdk` 加服务端插件和自写 React UI; 不使用 TUI 和 desktop.
+3. SDK 运行在 Electron utility process, 不开 HTTP 监听; 渲染进程通过 IPC 通信.
+4. 安全模型采用 OpenCode 默认权限体系. 保留 bash, 文件读写, 网络, subagent 等一般 coding agent 能力; 不另建沙箱或自定义审批层.
+5. 只对 Git 做硬限制: AI 工具不能执行 `git` 或 `gh`, 不能读写 `.git`, `.gitignore`, `.gitattributes`; 提交和 checkpoint 只在主进程.
+6. 通过 OpenCode 插件增加 World Operations 定制工具.
+7. 不配置 MCP server, 不对外提供 MCP. OpenCode 自带的 MCP 客户端代码保留在依赖中, 但不启用.
+8. 系统提示词可以完全替换: `agents.<id>.system` 替换基础 prompt, `session.hook("context")` 清空 `event.system` 后写入 Worlder prompt. compaction, generate, title 等辅助请求需要单独覆盖.
+9. 固定 OpenCode 2.3.2, 不自动更新, 升级前跑插件契约和权限回归.
+10. 世界根目录和子目录的 `AGENTS.md` 默认加载. 世界目录里的 `.opencode` 插件和项目插件默认不加载; 用户明确信任后才启用.
 
-具体实现范围, 工具清单与里程碑尚未确认. 在收到详细设计方案并明确开工前, 不写代码; 协作规则见 [AGENTS.md](../../AGENTS.md).
+### 被取代的旧决策
 
-## 内置 Harness 决策更新（2026-11-15）
-
-用户已确认：
-
-1. 内置 Harness 后置. 第一版只做左侧 AI 配置, 主要服务 MCP; 右侧栏只保留入口.
-2. 内置 Harness 基于 DeepSeek Harness (DSH) 核心, 不自行实现 Agent 循环.
-3. DSH 通过 utility process 加 SDK/JSON-RPC 接入, 随应用分发固定版本, 用户不需要安装 DSH/Node; 主进程分配内部端口和令牌, 不暴露 Web UI.
-4. 右侧栏是内置 Harness 的 UI, 按 Copilot 方式做; 不复用 DSH 自带 Web UI.
-5. 权限按普通 harness 模型: shell, 文件读写, 网络, 后续定制工具; 不允许 AI 操作 Git.
-6. 默认审批: 只读 shell 自动; 写入, 删除, 网络, 访问世界外路径需要审批.
-7. 会话前 checkpoint 包含未跟踪文件; DSH 遥测关闭.
-8. 外部 MCP 继续只暴露领域工具, 使用严格信任模型; 内置 Harness 使用本地 agent 信任模型.
-9. DSH 处于 developer preview, 随应用固定版本, 不自动更新, 不追每个版本; 包一层 `AssistantRuntime`, feature flag, 升级前回归.
-10. DSH 的 headless 模式不使用; Worlder 仍然是 GUI 应用.
+2026-11-15 曾确认 "MCP 先行, 内置 Harness 后置", 之后又改为 DeepSeek Harness. 这些方向都已被 OpenCode SDK 取代. 保留这段记录是为了说明变更原因, 不作为实现依据.
 
 ## 背景
 
-AI 辅助创作是 Worlder 的核心能力，而不只是附加功能。目标场景包括：续写与润色、从零散笔记生成设定条目、跨条目一致性检查、地图区域描述、批量补全与重命名。
+AI 辅助创作是 Worlder 的核心能力, 而不只是附加功能. 目标场景包括: 续写与润色, 从零散笔记生成设定条目, 跨条目一致性检查, 地图区域描述, 批量补全与重命名.
 
-约束条件：
+约束条件:
 
-1. 世界观数据存放在本地 Git 仓库中，AI 的任何写入都必须可审查、可回滚。
-2. 项目以 Apache-2.0 开源，需要控制长期维护成本，并避免替所有用户承担推理费用。
-3. 目标用户既包括技术型作者，也包括不熟悉命令行与配置文件的小说作者、TRPG 主持人。
-4. AI 需要理解“当前上下文”（打开的文档、选区、地图视口、相关条目），而不只是仓库里的文本。
-5. 本地优先与隐私是产品基调，不能强制数据上云。
+1. 世界观数据存放在本地 Git 仓库中, AI 的任何写入都必须可审查, 可回滚.
+2. 项目以 Apache-2.0 开源, 需要控制长期维护成本, 并避免替所有用户承担推理费用.
+3. 目标用户既包括技术型作者, 也包括不熟悉命令行与配置文件的小说作者, TRPG 主持人.
+4. AI 需要理解 "当前上下文" (打开的文档, 选区, 地图视口, 相关条目), 而不只是仓库里的文本.
+5. 本地优先与隐私是产品基调, 不能强制数据上云.
 
-两条候选路线：
+## 为什么选 OpenCode
 
-- **A. 内置 harness**：应用内实现 Agent 运行时，包括模型接入、工具调用循环、上下文组装、流式 UI、写操作审批与回滚。
-- **B. 暴露 MCP**：Worlder 作为 MCP Server，把文档、地图、检索和写操作暴露为 tools / resources / prompts，由用户自己的 Agent 客户端（Claude、Cursor、Codex 等）驱动。
+- OpenCode V2 已经把 core, server, client, plugin, schema 拆成独立包. `@opencode/sdk` 2.3.2 采用 MIT 许可证, 可以在应用进程内启动, 不监听 HTTP 端口.
+- TUI 和 desktop 是另外的包. 不安装就不会带. 自写 UI 不需要 fork.
+- SDK 直接提供 session, event, permission, provider, model, tool, agent 等接口. 右侧栏可以用事件流渲染聊天, 工具调用, 审批和 diff.
+- 插件 API 可以增删工具, 改 agent, 改 system prompt, 管理 provider 和权限. World Operations 可以作为定制工具接入.
+- OpenCode 的权限模型和 shell scanner 已经过大量真实使用. 采用它比自建一套审批层更稳, 代码也更少.
+- 移除 OpenCode Console 和自带订阅, 只使用用户自己的 Provider 和 Key.
+- 桌面端已经证明同一套 API 可以支撑自定义客户端.
 
-## 对比
+## 为什么不 fork
 
-| 维度 | A. 内置 harness | B. 暴露 MCP |
-| --- | --- | --- |
-| 首次体验 | 开箱即用，交互统一 | 需配置客户端、重启、选择 Server，门槛明显 |
-| 模型能力 | 取决于用户接入的模型 | 直接使用用户已有的前沿 Agent 与订阅 |
-| 上下文深度 | 可读取编辑器选区、地图视口、撤销栈等应用状态 | 只能看到显式暴露的资源与工具结果 |
-| 交互形态 | 可做内联 diff、接受/拒绝、引用跳转、地图标注 | 以对话和工具调用为主，原生 UI 受客户端限制 |
-| 写入安全 | 完全可控：审批、dry-run、快照、回滚 | 需在 Server 侧另做权限、审计、限流；调用方不可控 |
-| 开发成本 | 高：Agent 循环、上下文工程、流式、重试、评测 | 中：协议适配、工具设计、跨进程调试 |
-| 维护成本 | 高：模型与 Provider 频繁变化 | 中：MCP 规范演进与客户端能力差异 |
-| 生态与传播 | 封闭在应用内 | 可被多个 Agent 客户端复用，利于传播与集成 |
-| 开源可持续性 | 密钥管理、推理成本、滥用风险更复杂 | 定位为数据与工具层 |
-| 主要风险 | 模型锁定、上下文窗口、做成“平庸的聊天框” | 配置摩擦、客户端能力参差、写权限滥用 |
+- 为了删除 TUI 和 desktop 去 fork 整个 monorepo 不划算. 直接依赖 SDK 即可.
+- 插件 API 覆盖了工具, agent, provider, 权限, session, event 和 prompt hook. 大多数定制不需要改 core.
+- OpenCode 发版快, core 体积大, 依赖 Effect 和原生模块. Fork 后每次升级都要合并安全修复, provider 更新和插件 API 变化.
+- 只有当插件 API 无法完成某个必需行为时, 才考虑 fork 相关包或维护薄补丁. 不要复制整个仓库.
+- 如果 fork, 固定上游 tag, 维护 patch series, 保留 MIT 声明, 不使用 OpenCode 品牌.
+
+## 架构
+
+```text
+Electron main
+  world service, Git, keychain, checkpoints
+  |
+  utility process
+    @opencode/sdk host
+    worlder plugin
+      World Operations tools
+      system prompt hooks
+      Git deny rules
+  |
+  IPC
+  |
+Renderer
+  React AI sidebar
+```
+
+- 主进程负责世界服务, Git, 密钥, checkpoint 和 OpenCode 生命周期.
+- utility process 承载 SDK, 避免 OpenCode 崩溃拖垮主应用.
+- 渲染进程不直接连 OpenCode, 只通过 IPC 收发消息和事件.
+- World Operations 插件通过 IPC 调主进程服务, 不在 utility process 里直接读写世界.
+- 不开 HTTP 端口, 不需要端口分配, 访问令牌或 Origin 校验.
+- Worlder 内置插件始终加载.
+- `AGENTS.md` 默认加载, 由 Worlder 读取后注入 instructions.
+- 世界目录里的 `.opencode` 插件和项目配置里的插件条目默认不加载; 用户明确信任后才加入 SDK 的 `plugins` 列表.
+- SDK 使用 Worlder 固定配置; 项目 `opencode.json` 只用于发现插件, 其他字段不加载.
 
 ## 关键判断
 
-### 1. MCP 是集成面，不是产品体验
+### 1. OpenCode 是运行时, Worlder 是产品
 
-MCP 解决的是“外部 Agent 如何读写 Worlder”，不解决“作者如何顺手地使用 AI”。MCP-only 会把核心体验交给第三方客户端：你无法控制提示词、上下文组装、diff 展示与错误恢复，也很难保证非技术用户能完成配置。跨客户端调试还会显著拉长问题定位链路。
+OpenCode 提供 agent loop, provider 适配, session, 工具调用, 权限和事件. Worlder 提供世界数据, 领域工具, UI, Git checkpoint 和产品体验.
 
-但 MCP 的优势同样明确，直接借用前沿 Agent 的规划能力、天然融入 Agent 生态，并且非常适合自动化与团队工作流。
+不要把 OpenCode 的 TUI 或 desktop 当作产品壳, 也不要把 Worlder 做成 OpenCode 的发行版.
 
-### 2. 内置 harness 的难点不是推理，而是上下文与写入安全
+### 2. 保留一般 coding agent 能力
 
-不建议从零写 Agent 循环。模型接入、流式输出、工具调用可以用现有 SDK（Vercel AI SDK、各家官方 SDK、Agent SDK）完成。真正的产品差异在于：
+AI 可以使用:
 
-- 能否把“当前文档 + 选区 + 关联条目 + 世界观规则 + 地图上下文”组装成高质量、可引用的上下文；
-- 能否把 AI 写入变成可审查的补丁，而不是直接改文件；
-- 能否用 Git 提供会话级检查点、差异对比和一键回滚；
-- 能否针对领域任务做评测，而不是凭感觉调提示词。
+- bash 和 shell.
+- 文件读取, 写入, 编辑和 patch.
+- glob, grep.
+- 网络和 web search.
+- subagent, skill, command.
+- World Operations 定制工具.
 
-如果这四点做不好，内置助手只会是一个比不过 Claude / Cursor 的聊天框；如果做好，它才是 Worlder 的护城河。
+不另建沙箱, 不自定义 shell 扫描器, 不限制目录访问. 权限行为以 OpenCode 配置为准.
 
-### 3. 两条路线应共享同一套工具契约
+这意味着 AI 的权限等于当前系统用户. 这是明确接受的信任模型.
 
-这是本 ADR 最重要的架构结论。不要把“内置工具”和“MCP 工具”做成两套实现，否则权限、校验和语义必然分叉。
+### 3. Git 是唯一硬边界
 
-建议先定义与传输无关的 **World Operations** 层，例如：
+AI 工具不能:
+
+- 执行 `git` 或 `gh`.
+- 读取或修改 `.git`, `.gitignore`, `.gitattributes`.
+- 创建提交, 分支, tag 或 push.
+
+Git 提交, checkpoint 和回滚只在主进程执行.
+
+OpenCode 的 snapshot 使用自己的内部 Git 对象库, 不创建世界仓库的提交, 不移动分支, 不修改索引. 它和 Worlder 的 Git checkpoint 是两套机制.
+
+### 4. World Operations 是领域工具层
+
+World Operations 仍然需要, 但它是 OpenCode 的定制工具, 不是对外协议.
 
 | 类别 | 操作示例 | 权限级别 |
 | --- | --- | --- |
-| 检索 | `search_world`、`read_document`、`list_links` | read |
-| 文档 | `create_document`、`patch_document`、`move_document`、`link_documents` | propose-write |
-| 地图 | `list_maps`、`get_map_region`、`add_marker`、`describe_region` | propose-write |
-| 时间线 | `query_timeline`、`check_timeline` | read |
-| 一致性 | `check_consistency`、`find_orphans` | read |
+| 检索 | `search_world`, `read_document`, `list_links` | read |
+| 文档 | `create_document`, `patch_document`, `move_document`, `link_documents` | propose-write |
+| 地图 | `list_maps`, `get_map_region`, `add_marker`, `describe_region` | propose-write |
+| 时间线 | `query_timeline`, `check_timeline` | read |
+| 一致性 | `check_consistency`, `find_orphans` | read |
 
-用一份 schema（如 Zod）定义参数与返回值，再导出 JSON Schema 给 MCP。权限分级、路径校验、审计日志在服务层统一实现。内置 Assistant 直接调用服务层；MCP Server 只是这层能力的协议适配器。
+用一份 schema 定义参数和返回值, 通过 `ctx.tool.transform` 注册. World Operations 自己的路径校验, 世界边界和审计日志在服务层统一实现.
 
-### 4. Git 是两条路线共同的安全底座
+### 5. 系统提示词可以完全替换
 
-World Operations 和外部 MCP 的写入遵循同一流程：
+有两种层级:
 
-1. 基于当前 HEAD 创建会话检查点（或临时分支）；
-2. AI 只提交“建议补丁”，不直接覆盖工作区；
-3. 应用内展示 diff，用户接受后落盘并提交；
-4. 提交信息记录模型、会话 ID、工具调用摘要，作者标记为 `Worlder AI`；
-5. 支持一键回滚整个 AI 会话。
+1. `agents.<id>.system` 替换 provider 的基础 prompt, 但项目 instructions, skills, references 等仍会追加.
+2. `ctx.session.hook("context", ...)` 看到最终组装的 system, messages 和 tools. 可以直接清空 `event.system` 后写入自己的 `SystemPart`.
 
-对外部 MCP 客户端, Server 强制 "写入先进入待审队列"; 应用运行时统一审阅. 应用退出后 MCP 不可用, 客户端需要重新连接并重试. 这样外部客户端不能绕过审查直接改历史.
+示例:
 
-内置 Harness 如果使用 shell 或文件写工具, 可能直接修改工作区, 不再只提交建议补丁. 这条路径依靠会话前 checkpoint, 危险命令审批和 Git 回滚, 而不是逐条补丁审批. World Operations 的写操作仍然走提案; MCP 仍然走待审队列.
+```ts
+ctx.session.hook("context", (event) => {
+  event.system.length = 0
+  event.system.push({ type: "text", text: WORLDER_SYSTEM_PROMPT })
+})
+```
 
-## 安全要求
+- `event.system` 是 `SystemPart[]`, 可以清空, 替换或追加.
+- 需要同时注册 `compaction`, `generate`, `title` hook, 否则辅助请求仍使用默认 prompt.
+- `compaction` 和 `generate` 也要带上必要的 `AGENTS.md` 和上下文, 否则压缩或临时生成会丢信息.
+- 如果历史里存在 system message, 还要过滤 `event.messages`.
+- 清空 `event.system` 会同时移除 `AGENTS.md` 和 `instructions.entry` 注入的上下文. 完全替换时, 必须由 Worlder 把这些内容重新加入.
+- 推荐做法: 自定义 prompt 作为主 part, `AGENTS.md` 和当前上下文作为独立 part 加回, 不要依赖清空后的自动保留.
+- 完全替换后, 工具使用说明, 环境信息, 安全约束都要自己写.
+- 这是插件 API, 不需要 fork. 但不同 provider 的 prompt 行为要做回归测试.
 
-### 外部 MCP
+### 6. UI 消费事件, 不直接连 core
 
-- **把仓库内容视为不可信输入**: 文档中可能藏有提示注入, 不能因为内容来自本地就信任.
-- **只暴露领域操作**: 不暴露任意文件系统, Shell 或网络工具; 所有路径必须解析到世界根目录内, 拒绝越界与符号链接逃逸.
-- **MCP 传输**: 仅使用 Streamable HTTP, 绑定 `127.0.0.1`, 校验 `Origin`, 要求本地访问令牌, 不开放通配 CORS. 不提供 stdio 模式.
-- **最小权限**: 默认只读; 写操作逐次确认或按会话授权; 限制单次会话的写入次数与范围.
-- **审计日志**: 记录客户端, 会话, 工具名, 参数摘要, diff 与提交哈希, 便于追责与回滚.
-- **密钥管理**: 内置模式的 API Key 只存主进程与系统钥匙串, 绝不下发渲染进程或写入明文配置.
+- 右侧栏通过 IPC 订阅 OpenCode 事件, 渲染流式文本, 工具卡片, 审批, diff, subagent 和 checkpoint.
+- 事件流不补发. UI 打开时先调 `session.context` 拉历史, 再订阅实时事件.
+- 权限请求用 OpenCode 的 `permission` 事件和回复接口, 支持一次, 始终允许, 拒绝.
+- 不需要 GUI 插件或 TUI 插件.
 
-### 内置 Harness
+### 7. 上下文注入走 session instructions
 
-- **普通 harness 信任模型**: 内置 Harness 是用户主动调用的本地 agent, 可以提供 shell, 文件读写, 网络和定制工具.
-- **禁止 Git**: 拦截 `git`, `gh`, `.git`, `.gitignore`, `.gitattributes` 等命令和路径; Git 操作只在主进程执行.
-- **审批**: 默认只读 shell 自动; 写入, 删除, 网络, 访问世界外路径需要审批; 设置可以切换为全部审批, 全部自动作为高风险选项默认关闭.
-- **会话 checkpoint**: 每次会话前在临时 ref 上创建 checkpoint, 包含未跟踪文件; 结束展示变更并支持整体回滚.
-- **环境隔离**: Shell 的 cwd 固定在世界根目录; 不继承模型 API Key 和系统密钥; 记录命令和工具日志.
-- **内部端口**: DSH 绑定 `127.0.0.1`, 主进程分配端口和每次启动令牌, 不使用 3080, 不暴露 Web UI.
-- **遥测**: DSH telemetry 默认关闭.
-- **残留风险**: Git 只能覆盖世界目录内已跟踪和 checkpoint 覆盖的内容; 世界外文件, 凭据, 网络外传, 间接调用 Git 不在保护范围内.
+- 当前文档, 选区, 地图视口和相关条目用 `session.instructions.entry.put` 按 key 更新.
+- 只放结构化信息, 文档正文通过 World Operations 的 `read_document` 作为 tool 结果传入.
+- 不要把世界文档正文拼进 system prompt, 避免把不可信内容提升为系统指令.
+- `instructions.entry` 是 experimental API, 升级时重点回归.
 
-## 决策建议
+### 8. 插件信任与 AGENTS.md
 
-采用 **C：共享 World Operations 层 + 双适配器**，分阶段落地：
+`AGENTS.md`:
 
-1. **先做工具层**：定义 World Operations 的 schema、权限与 Git 写入事务。它是两条路线的共同地基。
-2. **第一版先发布 MCP Server**: 运行在主进程, 以本机 Streamable HTTP 为主, 用支持该传输的 Claude / Cursor 等客户端验证工具粒度, 上下文质量与写入策略. 成本低, 反馈真实, 也能尽早进入 Agent 生态.
-3. **再实现内置 Assistant**: 基于 DeepSeek Harness 核心, 通过 utility process 和 SDK/JSON-RPC 接入; 复用 World Operations 作为定制工具; 右侧栏自己写 React UI; 不直接复用 DSH Web UI. 优先覆盖 3-5 个高频场景 (续写, 生成条目, 一致性检查, 地图区域描述), 而不是做通用聊天. Provider 层支持 OpenAI 兼容接口, Anthropic, Gemini, Ollama / LM Studio.
-4. **内置 Assistant 不通过 MCP 回环**: 直接调用 World Operations 或 DSH 定制工具; MCP 只服务外部客户端. 这样可以避免同一套能力在两条链路上分叉.
+- 世界根目录和子目录的 `AGENTS.md` 默认加载.
+- 由 Worlder 读取后作为项目 instructions 注入, 不依赖 OpenCode 的项目配置发现.
+- `AGENTS.md` 路径必须解析到世界目录内, 拒绝符号链接逃逸.
+- 内容是项目说明, 不是 Worlder 的安全策略; 不能覆盖 Git 拦截和权限规则.
+- 仍可能包含提示注入. 工具权限和 Git 规则在模型外执行, 不依赖 `AGENTS.md` 遵守.
 
-### 何时调整顺序
+项目插件:
 
-| 首要目标 | 建议 |
-| --- | --- |
-| 非技术作者开箱即用，AI 是主要卖点 | 内置优先，但工具层仍先行 |
-| 快速 MVP、验证工具设计、技术型用户 | MCP 优先 |
-| 团队协作, 批量处理 | MCP + 应用内批量审批 |
-| 深度内联交互（选区改写、diff、地图标注） | 内置 |
-| 零推理成本、借用前沿 Agent | MCP |
-| 隐私敏感、本地模型 | 内置（Ollama 等） |
+- 打开世界时扫描 `.opencode/plugins` 和项目配置里的插件条目.
+- 默认禁用, 不 import, 不执行.
+- 发现插件时弹出信任提示, 显示名称, 路径, 版本或 hash, 来源, 并说明插件可以执行代码, 修改 prompt, 添加工具, 访问网络和文件系统.
+- 选项: 仅本次启用, 对此世界始终启用, 取消.
+- 信任按世界加插件指纹记录. 插件文件变化后重新提示.
+- 首版只支持世界目录内的本地插件. 插件路径必须解析到世界目录内, 拒绝符号链接逃逸. npm 包插件后续再支持.
+- 只有受信任的插件才传入 `OpenCode.create({ plugins: [...] })`.
+- Worlder 内置插件始终启用, 不需要用户信任.
+- 设置里可以查看和撤销插件信任.
+- 信任变更后重启 host, 确保插件加载或卸载.
+- Host 使用独立配置目录, 不自动继承全局 OpenCode 插件; 以后支持也走同一信任流程.
+- 用 `config.project: false` 或等价配置关闭自动发现, 并在启动后检查已加载插件列表; 发现未信任插件立即停止 host.
+
+## 安全模型
+
+采用 OpenCode 默认权限体系:
+
+- 默认允许工具操作, `.env` 等敏感文件按 OpenCode 默认规则询问.
+- 保留 shell, 文件编辑, 网络, subagent.
+- 网络和 web search 默认开启, 走 OpenCode 权限规则.
+- 不添加自定义审批模式或目录白名单.
+- 设置界面可以查看和调整权限规则, 但底层由 OpenCode 执行.
+- `AGENTS.md` 默认加载. 项目插件默认不加载, 用户明确信任后才启用.
+- 插件信任按世界和插件指纹记录, 插件变化后重新确认.
+
+Git 规则:
+
+```jsonc
+{
+  "permissions": [
+    { "action": "shell", "resource": "git *", "effect": "deny" },
+    { "action": "shell", "resource": "git.exe *", "effect": "deny" },
+    { "action": "shell", "resource": "gh *", "effect": "deny" },
+    { "action": "shell", "resource": "gh.exe *", "effect": "deny" },
+    { "action": "shell", "resource": "*/git *", "effect": "deny" },
+    { "action": "shell", "resource": "*/git.exe *", "effect": "deny" },
+    { "action": "read", "resource": ".git/**", "effect": "deny" },
+    { "action": "read", "resource": "**/.git/**", "effect": "deny" },
+    { "action": "edit", "resource": ".git/**", "effect": "deny" },
+    { "action": "edit", "resource": "**/.git/**", "effect": "deny" },
+    { "action": "read", "resource": ".gitignore", "effect": "deny" },
+    { "action": "read", "resource": "**/.gitignore", "effect": "deny" },
+    { "action": "edit", "resource": ".gitignore", "effect": "deny" },
+    { "action": "edit", "resource": "**/.gitignore", "effect": "deny" },
+    { "action": "read", "resource": ".gitattributes", "effect": "deny" },
+    { "action": "read", "resource": "**/.gitattributes", "effect": "deny" },
+    { "action": "edit", "resource": ".gitattributes", "effect": "deny" },
+    { "action": "edit", "resource": "**/.gitattributes", "effect": "deny" }
+  ]
+}
+```
+
+这些是示例规则, 实际路径和可执行文件名要按平台补充.
+
+注意:
+
+- shell 规则按命令文本匹配. `python -c` 或其他程序间接调用 Git 仍可能绕过. 这是命令拦截的残留风险, 不是沙箱.
+- `.git` 路径规则覆盖文件工具, 不覆盖任意脚本.
+- OpenCode snapshot 会读取工作区并使用内部 Git 对象库. 它不操作世界仓库的分支和索引.
+- API Key 只存主进程和系统钥匙串, 注入 OpenCode runtime, 不写入世界目录. 需要确认 OpenCode 的 credential store 不会落盘.
+- 世界文档仍可能包含提示注入. 因为保留 bash, AI 拥有当前用户权限. 这是接受的信任模型.
+
+不配置 MCP:
+
+- 固定配置中 `mcp.servers` 为空.
+- 通过 policy 禁止 MCP server 和 MCP 工具, 即使世界目录里有项目配置也不能开启.
+- 不暴露 Worlder 的 MCP server, 不监听 MCP 端口.
+- OpenCode 依赖里的 MCP 客户端代码保留, 但不启用.
+
+## 决策
+
+采用 **OpenCode SDK 单一运行时**, 按以下顺序落地:
+
+1. **SDK 与进程**: Electron utility process 启动 `@opencode/sdk`, 固定 2.3.2, 确认无 HTTP 监听, 打包原生模块.
+2. **配置与权限**: provider, model, key, OpenCode 配置, 默认权限, Git deny 规则, 插件信任流程.
+3. **系统提示词**: `worlder` agent, context hook, compaction/generate/title 覆盖, 多 provider 回归.
+4. **右侧栏**: session, 流式事件, 工具卡片, 审批, diff, subagent, checkpoint.
+5. **定制工具**: World Operations, 提案写入, 地图和时间线工具.
+6. **场景打磨**: 续写, 生成条目, 一致性检查, 地图区域描述.
+
+AI 第一版包含第 1 到第 5 项, 第 6 项持续迭代. "第一版" 指能力范围, 可以拆成多个实现里程碑.
+
+### 何时考虑 fork
+
+只有同时满足以下条件, 才值得 fork:
+
+- 插件 API 无法完全替换 system prompt 或工具集;
+- 无法通过权限规则阻止 Git;
+- 原生模块或运行时无法在 Electron 中打包;
+- 上游拒绝必要的 hook, 且没有替代方案.
+
+即使 fork, 也只修改相关包, 维护薄补丁, 不复制整个 monorepo.
 
 ## 后果
 
 **正面**
 
-- 工具契约、权限与 Git 事务只实现一次，两条路线不会分叉。
-- MCP 先行可以用较低成本验证领域工具设计，并尽早获得外部生态反馈。
-- 内置 Assistant 后续可以专注 UX 与上下文质量，而不是重复造协议层。
-- 开源项目不承担默认推理成本，用户可用自己的模型或订阅。
+- 直接获得成熟的 provider, session, permission, event 和 tool loop.
+- 不监听 HTTP 端口, 少一个网络攻击面.
+- 自写 UI, 不受 TUI 或 desktop 限制.
+- 社区验证过的权限模型, 自建安全代码更少.
+- 系统提示词和工具都可以通过插件定制.
+- World Operations 作为领域工具, 与一般 coding 工具共存.
 
 **成本与风险**
 
-- 需要同时维护协议适配与内置 Agent 两个前端，但共享核心后增量可控。
-- MCP 客户端能力差异大（部分客户端对 resources / prompts 支持有限），读操作也应提供工具形式。
-- 外部客户端的写入审查会增加一次交互，需要在安全与流畅度之间调参。
-- MCP 可用性绑定应用运行状态, 应用退出后客户端无法调用; 只支持 Streamable HTTP 的客户端范围也比 stdio 窄.
-- 内置 Assistant 需要持续做模型兼容与评测，属于长期投入。
-- DSH 处于 developer preview, 有 breaking changes; 必须固定版本, 适配层隔离, 使用 feature flag.
-- 内置 Harness 提供 shell 和网络后, Git 只能兜住世界目录内已跟踪和 checkpoint 覆盖的内容; 世界外文件, 凭据, 网络外传属于已知残留风险.
-- 右侧栏和 AI 配置需要额外 UI; 第一版只做左侧 AI 配置, 右侧栏后置.
-- 安装包包含 DSH runtime, 体积增加; DSH 不自动更新, 随应用发布.
+- 依赖体积大, core 约 14MB, 还有 server, client, Effect 和原生模块.
+- SDK 文档以 Bun 为主, 需要验证 Node 24 和 Electron 45 的兼容性.
+- OpenCode 默认面向代码, 即使替换 prompt, 工具描述和行为仍可能有代码味.
+- V2 仍在快速演进, 插件 API 和事件可能变化.
+- 原生模块打包, 签名和升级需要持续投入.
+- Git 拦截是命令级 best effort, 不是沙箱.
+- OpenCode 的 session 数据库是内部数据, 不能替代 Worlder 自己的 checkpoint 元数据.
+- 需要额外的插件信任 UI, 插件指纹和撤销流程.
+- 放弃 MCP 后, 外部 Agent 客户端不能直接操作 Worlder.
 
 ## 待确认
 
-- 目标用户中非技术作者的比例，以及 AI 是否作为首要获客点。
-- 内置 Harness 使用 shell 直接写文件时, 会话 checkpoint 和 Git 回滚的具体交互.
-- 需要支持哪些 MCP 客户端, 以及是否接受只支持 Streamable HTTP 带来的兼容性限制.
-- 关闭主窗口后应用是否继续在托盘运行; 这决定 MCP 在窗口关闭后是否仍可用.
-- 是否需要支持本地模型，以及最低硬件假设.
+- 是否继承用户的全局 OpenCode 配置 (非插件部分). 全局插件默认不继承.
+- 插件指纹的计算方式: 文件 hash, 版本, 还是路径加修改时间.
+- OpenCode snapshot 和 Worlder Git checkpoint 如何在 UI 上区分, 避免用户重复回滚.
+- API Key 注入方式和 OpenCode credential store 的落盘行为.
+- 原生模块在 Windows 和 macOS 的打包, 签名与升级方案.
+- 系统提示词的内容和多 provider 回归清单.
+- 多世界切换时复用同一个 SDK host, 还是每个世界一个 utility process.
+- OpenCode 版本升级节奏和插件契约测试.

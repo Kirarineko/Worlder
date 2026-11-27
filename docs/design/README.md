@@ -11,7 +11,7 @@
 - [文档管理总览](document-management.md)
 - [板块预设](section-presets.md)
 - [历史与日历](history.md)
-- [内置助手与 AI 配置](assistant.md)
+- [内置助手与 AI 配置 (OpenCode SDK)](assistant.md)
 - [Git 面板与提交图](git.md)
 - [右键菜单](context-menu.md)
 - [地图数据模型](map-model.md)

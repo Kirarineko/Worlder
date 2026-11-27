@@ -21,7 +21,7 @@
 
 - 角色和城市的属性编辑建议, 头像上传与性别符号清洗.
 - 地图大图分块, 底图替换, 区域绘制, 导入导出和 Git LFS.
-- MCP, 内置 AI 助手和 AI 检查点.
+- 内置 AI 助手 (OpenCode SDK) 和 AI 检查点.
 - Git 远程操作, 冲突解决 UI, LFS 管理.
 - 文件树多选.
 - 安装包, 自动更新和发布流程.
@@ -102,7 +102,7 @@ world/
 ## 文档
 
 - [技术栈基线](docs/adr/0001-tech-stack.md)
-- [AI 集成方式](docs/adr/0002-ai-integration.md)
+- [AI 集成方式 (OpenCode SDK)](docs/adr/0002-ai-integration.md)
 - [地图渲染器](docs/adr/0003-map-renderer.md)
 - [地图数据模型](docs/design/map-model.md)
 - [地图编辑器](docs/design/map-editor.md)
