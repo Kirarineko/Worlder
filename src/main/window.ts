@@ -20,7 +20,7 @@ export function createMainWindow(): BrowserWindow {
           titleBarOverlay: {
             color: '#2c2c2e',
             symbolColor: '#f2f2f4',
-            height: 44
+            height: 36
           }
         }
       : {}),

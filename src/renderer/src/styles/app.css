@@ -133,7 +133,7 @@ a {
 }
 
 .platform-win32 .titlebar {
-  padding-right: 150px;
+  padding-right: 140px;
 }
 
 .platform-darwin .titlebar {
@@ -152,9 +152,9 @@ a {
   gap: 9px;
   color: var(--text-primary);
   font-family: var(--font-serif);
-  font-size: 17px;
+  font-size: 19px;
   letter-spacing: 0.01em;
-  padding: 4px 8px;
+  padding: 0px 12px;
   margin-left: -8px;
   border-radius: var(--radius-button);
   -webkit-app-region: no-drag;
@@ -493,8 +493,8 @@ a {
 }
 
 .pane-header {
-  height: 40px;
-  flex: 0 0 40px;
+  height: 36px;
+  flex: 0 0 36px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3459,7 +3459,7 @@ a {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  height: 35px;
   padding: 0 8px 0 11px;
   min-width: 96px;
   max-width: 220px;
@@ -3547,8 +3547,8 @@ a {
 }
 
 .editor-toolbar {
-  height: 40px;
-  flex: 0 0 40px;
+  height: 32px;
+  flex: 0 0 32px;
   display: flex;
   align-items: center;
   gap: 12px;

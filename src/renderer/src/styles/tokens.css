@@ -44,7 +44,7 @@
   --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 20px 48px rgba(0, 0, 0, 0.5);
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
 
-  --titlebar-height: 44px;
+  --titlebar-height: 38px;
   --statusbar-height: 24px;
   --rail-narrow: 48px;
   --rail-wide: 252px;
