@@ -828,6 +828,7 @@ describe('WorldService', () => {
     expect(existsSync(join(root, '地图', '世界地图', 'map.json'))).toBe(true);
     expect(existsSync(join(root, '地图', '世界地图', 'base.png'))).toBe(true);
     expect(existsSync(join(root, '地图', '世界地图', 'layers', 'cities.geojson'))).toBe(true);
+    expect(existsSync(join(root, '地图', '世界地图', 'layers', 'lines.geojson'))).toBe(true);
     expect(existsSync(join(root, '地图', '世界地图', 'strokes', 'rivers.geojson'))).toBe(true);
 
     const snapshot = await service.listMaps('sec_map');
@@ -843,8 +844,9 @@ describe('WorldService', () => {
     });
 
     const detail = await service.readMap('sec_map', '世界地图');
-    expect(detail.layers).toHaveLength(9);
+    expect(detail.layers).toHaveLength(10);
     expect(detail.zoom).toEqual({ min: 0, max: 8 });
+    expect(detail.notes).toEqual({ point: '', line: '', polygon: '' });
     expect(detail.layers.find((layer) => layer.id === 'cities')?.features).toEqual([]);
 
     await service.saveMapLayer({
@@ -872,11 +874,49 @@ describe('WorldService', () => {
       sectionId: 'sec_map',
       slug: '世界地图',
       title: '主大陆',
-      layers: [{ id: 'cities', visible: false }]
+      layers: [{ id: 'cities', visible: false }],
+      notes: { point: '城市按等级设置最小缩放' }
     });
     const meta = await service.readMap('sec_map', '世界地图');
     expect(meta.title).toBe('主大陆');
     expect(meta.layers.find((layer) => layer.id === 'cities')?.visible).toBe(false);
+    expect(meta.notes).toEqual({
+      point: '城市按等级设置最小缩放',
+      line: '',
+      polygon: ''
+    });
+
+    await service.updateMapMeta({
+      sectionId: 'sec_map',
+      slug: '世界地图',
+      notes: { line: '主干道统一使用粗实线' }
+    });
+    const noted = await service.readMap('sec_map', '世界地图');
+    expect(noted.notes).toEqual({
+      point: '城市按等级设置最小缩放',
+      line: '主干道统一使用粗实线',
+      polygon: ''
+    });
+
+    await Promise.all([
+      service.updateMapMeta({
+        sectionId: 'sec_map',
+        slug: '世界地图',
+        notes: { polygon: '区域默认使用绿色描边' }
+      }),
+      service.updateMapMeta({
+        sectionId: 'sec_map',
+        slug: '世界地图',
+        layers: [{ id: 'landmarks', visible: false }]
+      })
+    ]);
+    const merged = await service.readMap('sec_map', '世界地图');
+    expect(merged.notes).toEqual({
+      point: '城市按等级设置最小缩放',
+      line: '主干道统一使用粗实线',
+      polygon: '区域默认使用绿色描边'
+    });
+    expect(merged.layers.find((layer) => layer.id === 'landmarks')?.visible).toBe(false);
 
     const renamed = await service.renameMap({
       sectionId: 'sec_map',

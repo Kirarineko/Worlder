@@ -4,7 +4,8 @@ import type {
   MapGeometry,
   MapGeometryType,
   MapLayerConfig,
-  MapLayerType
+  MapLayerType,
+  MapLineLodMode
 } from './types';
 
 export interface MapKindDefinition {
@@ -30,7 +31,10 @@ export interface MapLineStyleDefinition {
   label: string;
   width: number;
   dash: number[] | null;
+  kinds?: readonly string[];
 }
+
+export const MAP_NOTE_MAX_LENGTH = 20000;
 
 export const MAP_LINE_STYLES: readonly MapLineStyleDefinition[] = [
   { id: 'solid-thick', label: '粗实线', width: 3.4, dash: null },
@@ -38,7 +42,8 @@ export const MAP_LINE_STYLES: readonly MapLineStyleDefinition[] = [
   { id: 'dashed', label: '虚线', width: 2, dash: [9, 6] },
   { id: 'dash-dot', label: '点划线', width: 2, dash: [10, 5, 2, 5] },
   { id: 'dash-dot-dot', label: '双点划线', width: 2, dash: [10, 4, 2, 4, 2, 4] },
-  { id: 'dotted', label: '点线', width: 2, dash: [2, 4] }
+  { id: 'dotted', label: '点线', width: 2, dash: [2, 4] },
+  { id: 'rail-two-tone', label: '双色交错', width: 2.4, dash: null, kinds: ['rail'] }
 ];
 
 const LINE_STYLE_BY_ID = new Map(
@@ -49,12 +54,24 @@ export function mapLineStyleDefinition(id: unknown): MapLineStyleDefinition | nu
   return typeof id === 'string' ? LINE_STYLE_BY_ID.get(id) ?? null : null;
 }
 
+export function mapLineStylesForKind(kind: string): readonly MapLineStyleDefinition[] {
+  const styles = MAP_LINE_STYLES.filter(
+    (definition) => !definition.kinds || definition.kinds.includes(kind)
+  );
+  return [...styles].sort((left, right) => {
+    const leftSpecific = left.kinds?.includes(kind) ? 0 : 1;
+    const rightSpecific = right.kinds?.includes(kind) ? 0 : 1;
+    return leftSpecific - rightSpecific;
+  });
+}
+
 export const MAP_LAYER_DEFINITIONS: readonly MapLayerDefinition[] = [
   { id: 'cities', label: '城市', type: 'features', file: 'layers/cities.geojson' },
   { id: 'landmarks', label: '地标', type: 'features', file: 'layers/landmarks.geojson' },
   { id: 'roads', label: '道路', type: 'features', file: 'layers/roads.geojson' },
   { id: 'railways', label: '铁路', type: 'features', file: 'layers/railways.geojson' },
   { id: 'routes', label: '航线', type: 'features', file: 'layers/routes.geojson' },
+  { id: 'lines', label: '线条', type: 'features', file: 'layers/lines.geojson' },
   { id: 'regions', label: '区域', type: 'features', file: 'layers/regions.geojson' },
   { id: 'coastlines', label: '海岸线', type: 'strokes', file: 'strokes/coastlines.geojson' },
   { id: 'rivers', label: '河流', type: 'strokes', file: 'strokes/rivers.geojson' },
@@ -110,6 +127,15 @@ export const MAP_KINDS: readonly MapKindDefinition[] = [
     classes: ['default'],
     defaultClass: 'default',
     color: '#0a84ff'
+  },
+  {
+    kind: 'basic-line',
+    label: '基础线条',
+    layer: 'lines',
+    geometry: 'line',
+    classes: [],
+    defaultClass: 'default',
+    color: '#c7c7cc'
   },
   {
     kind: 'region',
@@ -221,6 +247,16 @@ export function mapClassLabel(kind: string, className: string): string {
   return definition.classLabels?.[className] ?? className;
 }
 
+const ROAD_CLASS_COLORS: Record<string, string> = {
+  highway: '#b8860b',
+  main: '#e3b341',
+  local: '#ffffff'
+};
+
+export function mapRoadClassColor(className: string): string {
+  return ROAD_CLASS_COLORS[className] ?? mapKindDefinition('road').color;
+}
+
 export function mapKindsForGeometry(
   geometry: 'point' | 'line' | 'polygon'
 ): MapKindDefinition[] {
@@ -271,6 +307,7 @@ export function mapFeatureLabelConfig(feature: MapFeature): {
   offset: [number, number];
   minZoom: number;
   priority: number;
+  lod: MapLineLodMode;
 } {
   const raw = feature.properties?.label;
   const label =
@@ -288,7 +325,26 @@ export function mapFeatureLabelConfig(feature: MapFeature): {
     typeof label.priority === 'number' && Number.isFinite(label.priority)
       ? label.priority
       : 0;
-  return { offset: [offsetX, offsetY], minZoom, priority };
+  const lod: MapLineLodMode = label.lod === 'collapse' ? 'collapse' : 'hide';
+  return { offset: [offsetX, offsetY], minZoom, priority, lod };
+}
+
+export function mapFeatureLineLodMode(
+  feature: MapFeature,
+  zoom: number
+): 'full' | MapLineLodMode {
+  const label = mapFeatureLabelConfig(feature);
+  return zoom >= label.minZoom ? 'full' : label.lod;
+}
+
+export function mapFeaturePointLodMode(
+  feature: MapFeature,
+  zoom: number
+): 'full' | 'dot' | 'hidden' {
+  if (zoom >= mapFeatureLabelConfig(feature).minZoom) {
+    return 'full';
+  }
+  return mapFeatureKind(feature) === 'city' ? 'dot' : 'hidden';
 }
 
 export function mapFeatureDocPath(feature: MapFeature): string | null {

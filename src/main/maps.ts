@@ -13,6 +13,7 @@ import {
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   MAP_GEOMETRY_TYPES,
+  MAP_NOTE_MAX_LENGTH,
   defaultMapLayers,
   defaultMapStyleDocument,
   emptyFeatureCollection,
@@ -32,6 +33,7 @@ import type {
   MapLayer,
   MapLayerConfig,
   MapLayerType,
+  MapNotes,
   MapSnapshot,
   MapSummary,
   MapZoom,
@@ -48,6 +50,7 @@ const MAP_FILE = 'map.json';
 const MAX_MAP_JSON_BYTES = 4 * 1024 * 1024;
 const MAX_MAP_LAYER_BYTES = 16 * 1024 * 1024;
 const MAX_MAP_FEATURES = 20000;
+const mapMetaQueues = new Map<string, Promise<void>>();
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
@@ -73,6 +76,7 @@ interface ParsedMapDocument {
   extent: MapExtent;
   zoom: MapZoom;
   layers: ParsedLayer[];
+  notes: MapNotes;
   warnings: string[];
 }
 
@@ -98,6 +102,28 @@ function positiveNumber(value: unknown): number | null {
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function parseMapNotes(value: unknown): MapNotes {
+  const raw =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  return {
+    point: asText(raw.point),
+    line: asText(raw.line),
+    polygon: asText(raw.polygon)
+  };
+}
+
+function checkMapNote(value: string, scope: keyof MapNotes): string {
+  if (value.length > MAP_NOTE_MAX_LENGTH) {
+    throw new AppError(
+      'MAP_NOTE_TOO_LONG',
+      `${scope} 笔记不能超过 ${MAP_NOTE_MAX_LENGTH} 个字符`
+    );
+  }
+  return value;
 }
 
 function mapFileRelative(value: unknown, label: string): string {
@@ -331,6 +357,7 @@ async function parseMapDocument(
     extent,
     zoom,
     layers,
+    notes: parseMapNotes(raw.notes),
     warnings
   };
 }
@@ -561,7 +588,8 @@ export async function readMap(ctx: MapSectionContext, slugInput: string): Promis
     type: 'image',
     image: document.image,
     zoom: document.zoom,
-    layers
+    layers,
+    notes: document.notes
   };
 }
 
@@ -631,6 +659,7 @@ export async function createMap(
       },
       extent: { width: dimensions.width, height: dimensions.height },
       zoom: { min: 0, max: 8 },
+      notes: { point: '', line: '', polygon: '' },
       style: 'styles/map.json',
       layers
     };
@@ -764,7 +793,7 @@ export async function saveMapLayer(
   await writeJsonFile(layerAbs, collection);
 }
 
-export async function updateMapMeta(
+async function updateMapMetaNow(
   ctx: MapSectionContext,
   input: UpdateMapMetaInput
 ): Promise<void> {
@@ -800,7 +829,43 @@ export async function updateMapMeta(
     }
     raw.layers = layers;
   }
+  if (input.notes) {
+    const current = parseMapNotes(raw.notes);
+    raw.notes = {
+      point:
+        input.notes.point !== undefined
+          ? checkMapNote(input.notes.point, 'point')
+          : current.point,
+      line:
+        input.notes.line !== undefined
+          ? checkMapNote(input.notes.line, 'line')
+          : current.line,
+      polygon:
+        input.notes.polygon !== undefined
+          ? checkMapNote(input.notes.polygon, 'polygon')
+          : current.polygon
+    };
+  }
   await writeJsonFile(join(mapAbs, MAP_FILE), raw);
+}
+
+export function updateMapMeta(
+  ctx: MapSectionContext,
+  input: UpdateMapMetaInput
+): Promise<void> {
+  const key = join(ctx.abs, input.slug);
+  const previous = mapMetaQueues.get(key) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(() => updateMapMetaNow(ctx, input));
+  let tracked: Promise<void>;
+  tracked = next.finally(() => {
+    if (mapMetaQueues.get(key) === tracked) {
+      mapMetaQueues.delete(key);
+    }
+  });
+  mapMetaQueues.set(key, tracked);
+  return tracked;
 }
 
 export async function renameMap(

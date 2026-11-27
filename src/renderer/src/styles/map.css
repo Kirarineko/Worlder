@@ -1348,6 +1348,32 @@
   color: var(--text-muted);
 }
 
+.map-color-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.map-color-field input[type='color'] {
+  width: 36px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.map-color-field code {
+  flex: 1;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
 .map-icon-color-row input[type='color'] {
   width: 28px;
   height: 22px;
@@ -1383,6 +1409,63 @@
   gap: 7px;
   padding-top: 11px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.map-notes-section {
+  gap: 6px;
+}
+
+.map-note-hint {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.map-note-input {
+  height: auto;
+  min-height: 96px;
+  padding: 8px 9px;
+  font-size: 11px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.map-lod-field {
+  gap: 6px;
+}
+
+.map-lod-toggle {
+  display: flex;
+  gap: 6px;
+}
+
+.map-lod-option {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-deepest);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.map-lod-option:hover {
+  background: var(--surface-hover);
+}
+
+.map-lod-option.active {
+  border-color: rgba(10, 132, 255, 0.55);
+  background: rgba(10, 132, 255, 0.18);
+  color: var(--text-primary);
+}
+
+.map-lod-option:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .map-section-head {
@@ -1550,14 +1633,31 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px;
+  padding: 0;
   border-radius: 5px;
   color: var(--text-secondary);
   font-size: 11px;
 }
 
-.map-multi-list li:hover {
+.map-multi-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+}
+
+.map-multi-item:hover {
   background: var(--surface-hover);
+}
+
+.map-multi-item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .map-multi-list li span {

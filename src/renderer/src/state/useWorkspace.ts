@@ -20,6 +20,7 @@ import type {
   HistorySnapshot,
   MapDetail,
   MapFeature,
+  MapNotes,
   MapSnapshot,
   MapSummary,
   PickMapImageResult,
@@ -609,6 +610,7 @@ export function useWorkspace() {
         title?: string;
         zoom?: { min?: number; max?: number };
         layers?: Array<{ id: string; visible: boolean }>;
+        notes?: Partial<MapNotes>;
       }
     ): Promise<void> => {
       await window.worlder.updateMapMeta({ sectionId, slug, ...patch });
@@ -629,7 +631,12 @@ export function useWorkspace() {
                 const change = patch.layers?.find((item) => item.id === layer.id);
                 return change ? { ...layer, visible: change.visible } : layer;
               })
-            : prev.layers
+            : prev.layers,
+          notes: {
+            point: patch.notes?.point ?? prev.notes?.point ?? '',
+            line: patch.notes?.line ?? prev.notes?.line ?? '',
+            polygon: patch.notes?.polygon ?? prev.notes?.polygon ?? ''
+          }
         };
       });
     },

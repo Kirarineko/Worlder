@@ -313,6 +313,7 @@ summary: "..."
       roads.geojson
       railways.geojson
       routes.geojson
+      lines.geojson
       regions.geojson
     strokes/
       coastlines.geojson
@@ -325,7 +326,7 @@ summary: "..."
 - 地图名称就是目录名, `map.json` 保存稳定 ID, 标题, 底图, 范围和图层顺序.
 - 底图支持 PNG, JPG, WebP 和 GIF, 创建时复制到地图目录.
 - 要素和线稿使用 GeoJSON, 坐标是底图像素坐标, 原点在左上角.
-- 城市和地标是点, 道路, 铁路和航线是线, 区域是面; 海岸线, 河流和国界是线稿.
+- 城市和地标是点, 道路, 铁路, 航线和基础线条是线, 区域是面; 海岸线, 河流和国界是线稿.
 - 等高线暂不提供, 已有旧数据仍可读取, 但不再作为可选项或默认图层.
 - 要素可以关联任意板块的 Markdown 文档, 使用世界相对路径; 选择器只列出世界内的 Markdown 文件.
 - 要素可以挂接多张子地图, 引用地图稳定 ID.

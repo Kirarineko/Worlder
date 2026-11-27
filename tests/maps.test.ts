@@ -18,11 +18,16 @@ import {
   mapFeatureCounts,
   mapFeatureDocPath,
   mapFeatureLabel,
+  mapFeatureLabelConfig,
+  mapFeatureLineLodMode,
   mapFeatureMatchesQuery,
   mapFeaturePoint,
+  mapFeaturePointLodMode,
   mapFeatureSubMaps,
   mapKindsForGeometry,
   mapLineStyleDefinition,
+  mapLineStylesForKind,
+  mapRoadClassColor,
   newMapFeature,
   sortMapFeatures
 } from '../src/shared/maps';
@@ -61,10 +66,23 @@ describe('map helpers', () => {
       '虚线',
       '点划线',
       '双点划线',
-      '点线'
+      '点线',
+      '双色交错'
     ]);
     expect(mapLineStyleDefinition('dashed')).toMatchObject({ width: 2 });
+    expect(mapLineStyleDefinition('rail-two-tone')).toMatchObject({
+      width: 2.4,
+      kinds: ['rail']
+    });
     expect(mapLineStyleDefinition('missing')).toBeNull();
+
+    expect(mapLineStylesForKind('rail')[0]?.id).toBe('rail-two-tone');
+    expect(mapLineStylesForKind('road').some((style) => style.id === 'rail-two-tone')).toBe(
+      false
+    );
+    expect(mapRoadClassColor('highway')).toBe('#b8860b');
+    expect(mapRoadClassColor('main')).toBe('#e3b341');
+    expect(mapRoadClassColor('local')).toBe('#ffffff');
   });
 
   it('derives labels, points and class zoom limits', () => {
@@ -88,6 +106,46 @@ describe('map helpers', () => {
       ]
     };
     expect(mapFeaturePoint(line)).toEqual([100, 30]);
+  });
+
+  it('keeps city dots and hides normal landmarks below their label zoom', () => {
+    const village = pointFeature('小村', 'city', { class: 'village' });
+    const ruin = pointFeature('遗迹', 'landmark', { class: 'ruin' });
+    expect(mapFeaturePointLodMode(village, 0)).toBe('dot');
+    expect(mapFeaturePointLodMode(ruin, 0)).toBe('hidden');
+    expect(mapFeaturePointLodMode(ruin, 3)).toBe('full');
+
+    const custom = pointFeature('自定义', 'city', { label: { minZoom: 6 } });
+    expect(mapFeaturePointLodMode(custom, 5.9)).toBe('dot');
+    expect(mapFeaturePointLodMode(custom, 6)).toBe('full');
+  });
+
+  it('applies hide and collapse modes to line LOD', () => {
+    const road = pointFeature('主路', 'road', { class: 'main' });
+    road.geometry = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [100, 40]
+      ]
+    };
+    expect(mapFeatureLabelConfig(road).lod).toBe('hide');
+    expect(mapFeatureLineLodMode(road, 0)).toBe('hide');
+    expect(mapFeatureLineLodMode(road, 2)).toBe('full');
+
+    const collapsed = pointFeature('细线', 'basic-line', {
+      label: { minZoom: 3, lod: 'collapse' }
+    });
+    collapsed.geometry = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [100, 40]
+      ]
+    };
+    expect(mapFeatureLineLodMode(collapsed, 2.9)).toBe('collapse');
+    expect(mapFeatureLineLodMode(collapsed, 3)).toBe('full');
+    expect(mapKindsForGeometry('line').map((kind) => kind.kind)).toContain('basic-line');
   });
 
   it('matches queries and rejects unsafe document paths', () => {

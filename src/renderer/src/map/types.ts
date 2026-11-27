@@ -1,4 +1,4 @@
-import type { MapGeometryType } from '@shared/types';
+import type { MapGeometryType, MapLineLodMode } from '@shared/types';
 import type { MapSubMapLink } from '@shared/maps';
 
 export type MapTool =
@@ -26,6 +26,8 @@ export interface MapSelection {
   labelOffset: [number, number];
   labelMinZoom: number;
   labelPriority: number;
+  labelLod: MapLineLodMode;
+  color: string;
   subMaps: MapSubMapLink[];
   geometryType: MapGeometryType;
 }
@@ -41,5 +43,7 @@ export interface MapSelectionPatch {
   labelOffset?: [number, number];
   labelMinZoom?: number;
   labelPriority?: number;
+  labelLod?: MapLineLodMode;
+  color?: string;
   subMaps?: MapSubMapLink[];
 }

@@ -222,7 +222,18 @@ export interface MapDetail extends MapSummary {
   image: MapImageInfo | null;
   zoom: MapZoom;
   layers: MapLayer[];
+  notes: MapNotes;
 }
+
+export interface MapNotes {
+  point: string;
+  line: string;
+  polygon: string;
+}
+
+export type MapNoteScope = keyof MapNotes;
+
+export type MapLineLodMode = 'collapse' | 'hide';
 
 export interface MapSnapshot {
   sectionId: string;
@@ -265,6 +276,7 @@ export interface UpdateMapMetaInput {
   title?: string;
   zoom?: Partial<MapZoom>;
   layers?: Array<{ id: string; visible: boolean }>;
+  notes?: Partial<MapNotes>;
 }
 
 export interface RenameMapInput {

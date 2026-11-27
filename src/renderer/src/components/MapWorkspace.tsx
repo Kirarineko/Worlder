@@ -68,6 +68,7 @@ import type {
   MapGeometry,
   MapGeometryType,
   MapLayer,
+  MapNotes,
   MapSummary,
   SectionInfo
 } from '@shared/types';
@@ -79,12 +80,15 @@ import {
   mapFeatureDocPath,
   mapFeatureLabel,
   mapFeatureLabelConfig,
+  mapFeatureLineLodMode,
   mapFeatureMatchesQuery,
   mapFeatureName,
+  mapFeaturePointLodMode,
   mapFeatureSubMaps,
   mapKindDefinition,
   mapKindLabel,
   mapLineStyleDefinition,
+  mapRoadClassColor,
   newMapFeatureId
 } from '@shared/maps';
 import { MapInspector } from './MapInspector';
@@ -104,6 +108,7 @@ interface Props {
   onSaveLayer: (layerId: string, features: MapFeature[]) => Promise<void>;
   onOpenDoc: (path: string) => void;
   onOpenMap: (slug: string) => void;
+  onUpdateNotes: (notes: Partial<MapNotes>) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -270,6 +275,10 @@ function selectionFromFeature(feature: Feature): MapSelection {
   const doc = mapFeatureDocPath(synthetic);
   const kind = typeof properties.kind === 'string' ? properties.kind : 'landmark';
   const definition = mapKindDefinition(kind);
+  const color =
+    typeof properties.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(properties.color)
+      ? properties.color
+      : definition.color;
   return {
     layerId: String(feature.get('__layerId') ?? definition.layer),
     id: String(feature.getId() ?? ''),
@@ -286,6 +295,8 @@ function selectionFromFeature(feature: Feature): MapSelection {
     labelOffset: label.offset,
     labelMinZoom: label.minZoom,
     labelPriority: label.priority,
+    labelLod: label.lod,
+    color,
     subMaps: mapFeatureSubMaps(synthetic),
     geometryType
   };
@@ -322,6 +333,14 @@ function styleText(feature: Feature): Text | null {
   });
 }
 
+function lineLabelStyle(text: Text, priority: number): Style {
+  text.setPlacement('line');
+  text.setTextBaseline('bottom');
+  text.setOffsetY(-4);
+  text.setOverflow(true);
+  return new Style({ text, zIndex: 100 + priority });
+}
+
 function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
   const geometry = feature.getGeometry();
   if (!geometry) {
@@ -350,6 +369,7 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
   if (geometryType === 'Point' || geometryType === 'MultiPoint') {
     const styles: Style[] = [];
     const isCity = definition.kind === 'city';
+    const lod = mapFeaturePointLodMode(synthetic, zoom);
     const cityVisual =
       className === 'capital'
         ? { color: '#ff453a', radius: 5.4, ring: true }
@@ -360,6 +380,46 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
             : { color: '#ff453a', radius: 4.6, ring: false };
     const radius = isCity ? cityVisual.radius : 4.8;
     const size = radius * dim;
+    if (lod === 'hidden') {
+      if (!selected && !card) {
+        return [];
+      }
+      return [
+        new Style({
+          image: new CircleStyle({
+            radius: size + 4.5,
+            stroke: new Stroke({ color: ringColor, width: 2 }),
+            declutterMode: 'none'
+          }),
+          zIndex: 19
+        })
+      ];
+    }
+    if (lod === 'dot') {
+      if (selected || card) {
+        styles.push(
+          new Style({
+            image: new CircleStyle({
+              radius: 6,
+              stroke: new Stroke({ color: ringColor, width: 2 }),
+              declutterMode: 'none'
+            }),
+            zIndex: 19
+          })
+        );
+      }
+      styles.push(
+        new Style({
+          image: new CircleStyle({
+            radius: 1.5,
+            fill: new Fill({ color: cityVisual.color }),
+            declutterMode: 'none'
+          }),
+          zIndex: 20
+        })
+      );
+      return styles;
+    }
     const iconId =
       !isCity && typeof properties.icon === 'string' ? properties.icon : '';
     const iconUrl = iconId
@@ -422,41 +482,46 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
   const color =
     typeof properties.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(properties.color)
       ? properties.color
-      : definition.color;
+      : definition.kind === 'road'
+        ? mapRoadClassColor(className)
+        : definition.color;
   const customWidth =
     typeof properties.width === 'number' && Number.isFinite(properties.width)
       ? Math.max(0.2, Math.min(24, properties.width))
       : null;
   const lineStyleDef = mapLineStyleDefinition(properties.lineStyle);
-  const baseWidth =
-    lineStyleDef?.width ??
-    (customWidth ??
-      (definition.kind === 'road'
-        ? className === 'highway'
-          ? 3.2
-          : className === 'local'
-            ? 1.2
-            : 2
-        : definition.kind === 'air'
-          ? 1.5
-          : definition.kind === 'contour'
-            ? 1.25
-            : definition.kind === 'coastline'
-              ? 1.5
-              : definition.kind === 'river'
-                ? 1.9
-                : definition.kind === 'border'
-                  ? 2
-                  : 1.8));
+  const railTwoTone =
+    definition.kind === 'rail' &&
+    (!lineStyleDef || lineStyleDef.id === 'rail-two-tone');
+  const railWidth = className === 'branch' ? 2.2 : 2.7;
+  const baseWidth = railTwoTone
+    ? railWidth
+    : lineStyleDef?.width ??
+      (customWidth ??
+        (definition.kind === 'road'
+          ? className === 'highway'
+            ? 3.2
+            : className === 'local'
+              ? 1.2
+              : 2
+          : definition.kind === 'air'
+            ? 1.5
+            : definition.kind === 'contour'
+              ? 1.25
+              : definition.kind === 'coastline'
+                ? 1.5
+                : definition.kind === 'river'
+                  ? 1.9
+                  : definition.kind === 'border'
+                    ? 2
+                    : 1.8));
   const dash = lineStyleDef
     ? lineStyleDef.dash ?? undefined
-    : definition.kind === 'rail'
-      ? [9, 6]
-      : definition.kind === 'air'
-        ? [12, 9]
-        : definition.kind === 'border'
-          ? [8, 5]
-          : undefined;
+    : definition.kind === 'air'
+      ? [12, 9]
+      : definition.kind === 'border'
+        ? [8, 5]
+        : undefined;
   if (geometryType === 'Polygon' || geometryType === 'MultiPolygon') {
     const styles: Style[] = [];
     const outlineOnly =
@@ -482,6 +547,116 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
     );
     if (text) {
       styles.push(new Style({ text, zIndex: 100 + label.priority }));
+    }
+    return styles;
+  }
+
+  const lineLod = mapFeatureLineLodMode(synthetic, zoom);
+  const lodColor =
+    definition.kind === 'rail'
+      ? className === 'branch'
+        ? '#9a9aa0'
+        : '#171719'
+      : color;
+  if (lineLod === 'hide') {
+    if (!selected && !card) {
+      return [];
+    }
+    return [
+      new Style({
+        stroke: new Stroke({
+          color: ringColor,
+          width: 3,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }),
+        zIndex: 10
+      })
+    ];
+  }
+  if (lineLod === 'collapse') {
+    const styles: Style[] = [];
+    if (selected || card) {
+      styles.push(
+        new Style({
+          stroke: new Stroke({
+            color: ringColor,
+            width: 4,
+            lineCap: 'round',
+            lineJoin: 'round'
+          }),
+          zIndex: 10
+        })
+      );
+    }
+    styles.push(
+      new Style({
+        stroke: new Stroke({
+          color: lodColor,
+          width: 1,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }),
+        zIndex: 14
+      })
+    );
+    if (text) {
+      styles.push(lineLabelStyle(text, label.priority));
+    }
+    return styles;
+  }
+
+  if (railTwoTone) {
+    const styles: Style[] = [];
+    const isBranch = className === 'branch';
+    const casingColor = isBranch ? '#b9b9be' : '#5f5f64';
+    const inkColor = isBranch ? '#9a9aa0' : '#171719';
+    const dashLength = Math.max(4, baseWidth * 2.5);
+    if (selected || card) {
+      styles.push(
+        new Style({
+          stroke: new Stroke({
+            color: ringColor,
+            width: baseWidth + 5.4,
+            lineCap: 'round',
+            lineJoin: 'round'
+          }),
+          zIndex: 9
+        })
+      );
+    }
+    styles.push(
+      new Style({
+        stroke: new Stroke({
+          color: casingColor,
+          width: baseWidth + 2.4,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }),
+        zIndex: 10
+      }),
+      new Style({
+        stroke: new Stroke({
+          color: '#ffffff',
+          width: baseWidth,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }),
+        zIndex: 11
+      }),
+      new Style({
+        stroke: new Stroke({
+          color: inkColor,
+          width: baseWidth,
+          lineCap: 'butt',
+          lineJoin: 'round',
+          lineDash: [dashLength, dashLength]
+        }),
+        zIndex: 12
+      })
+    );
+    if (text) {
+      styles.push(lineLabelStyle(text, label.priority));
     }
     return styles;
   }
@@ -513,14 +688,7 @@ function styleForFeature(feature: Feature, view: View): Style | Style[] | void {
     })
   );
   if (text) {
-    const lineText = styleText(feature);
-    if (lineText) {
-      lineText.setPlacement('line');
-      lineText.setTextBaseline('bottom');
-      lineText.setOffsetY(-4);
-      lineText.setOverflow(true);
-      styles.push(new Style({ text: lineText, zIndex: 100 + label.priority }));
-    }
+    styles.push(lineLabelStyle(text, label.priority));
   }
   return styles;
 }
@@ -625,6 +793,7 @@ export function MapWorkspace({
   onSaveLayer,
   onOpenDoc,
   onOpenMap,
+  onUpdateNotes,
   onRefresh
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -663,6 +832,17 @@ export function MapWorkspace({
   const markDirtyRef = useRef<(layerId: string) => void>(() => undefined);
   const onSaveLayerRef = useRef(onSaveLayer);
   onSaveLayerRef.current = onSaveLayer;
+  const onUpdateNotesRef = useRef(onUpdateNotes);
+  onUpdateNotesRef.current = onUpdateNotes;
+  const noteSaveRef = useRef<Promise<void>>(Promise.resolve());
+  const updateNotes = useCallback((patch: Partial<MapNotes>) => {
+    noteSaveRef.current = noteSaveRef.current
+      .catch(() => undefined)
+      .then(() => onUpdateNotesRef.current(patch))
+      .catch((error: unknown) => {
+        console.error('地图笔记保存失败', error);
+      });
+  }, []);
   const flushDirtyRef = useRef<() => void>(() => undefined);
 
   const [tool, setToolState] = useState<MapTool>('select');
@@ -702,6 +882,8 @@ export function MapWorkspace({
 
   const setTool = useCallback((next: MapTool) => {
     toolRef.current = next;
+    lastClickRef.current = null;
+    pointerDownRef.current = null;
     setToolState(next);
     modifyRef.current?.setActive(next === 'select' && selectedCountRef.current > 0);
   }, []);
@@ -841,6 +1023,26 @@ export function MapWorkspace({
     [selectFeatures]
   );
 
+  const inspectSelectedFeature = useCallback((featureId: string) => {
+    const collection = selectedFeaturesRef.current;
+    const feature =
+      collection
+        ?.getArray()
+        .find((item) => String(item.getId() ?? '') === featureId) ?? null;
+    if (!feature) {
+      return;
+    }
+    selectedFeatureRef.current = feature;
+    selectionHistoryRef.current = false;
+    setSelected(selectionFromFeature(feature));
+  }, []);
+
+  const backToMultiSelect = useCallback(() => {
+    setSelected(null);
+    selectionHistoryRef.current = false;
+    selectedFeatureRef.current = selectedFeaturesRef.current?.getArray()[0] ?? null;
+  }, []);
+
   const updateCardPosition = useCallback(() => {
     const map = mapRef.current;
     const feature = cardFeatureRef.current;
@@ -969,7 +1171,12 @@ export function MapWorkspace({
   const commitLineFeature = useCallback(
     (feature: Feature) => {
       const definition = mapKindDefinition(lastLineKindRef.current);
-      const ref = layerRefs.current.get(definition.layer);
+      const layerId = layerRefs.current.has(definition.layer)
+        ? definition.layer
+        : layerRefs.current.has('roads')
+          ? 'roads'
+          : '';
+      const ref = layerRefs.current.get(layerId);
       if (!ref) {
         return;
       }
@@ -977,10 +1184,14 @@ export function MapWorkspace({
       feature.set('kind', definition.kind);
       feature.set('class', definition.defaultClass);
       feature.set('name', `新${definition.label}`);
-      feature.set('__layerId', definition.layer);
+      feature.set('label', { offset: [9, -9], minZoom: 0, priority: 0, lod: 'hide' });
+      feature.set('__layerId', layerId);
       ref.source.addFeature(feature);
-      markDirtyRef.current(definition.layer);
+      ref.source.changed();
+      ref.layer.changed();
+      markDirtyRef.current(layerId);
       selectFeature(feature);
+      mapRef.current?.render();
     },
     [selectFeature]
   );
@@ -1093,9 +1304,7 @@ export function MapWorkspace({
           source.addFeature(end);
         }
       }
-      return;
-    }
-    if (toolValue === 'polyline') {
+    } else if (toolValue === 'polyline') {
       const points = draftPointsRef.current;
       if (points.length > 1) {
         const line = new Feature({ geometry: new LineString(points) });
@@ -1107,9 +1316,7 @@ export function MapWorkspace({
         node.set('__draft', 'node');
         source.addFeature(node);
       }
-      return;
-    }
-    if (toolValue === 'lasso' || toolValue === 'polygon-select') {
+    } else if (toolValue === 'lasso' || toolValue === 'polygon-select') {
       const points = draftPointsRef.current;
       if (points.length > 1) {
         const closed =
@@ -1132,9 +1339,7 @@ export function MapWorkspace({
           source.addFeature(node);
         }
       }
-      return;
-    }
-    if (toolValue === 'select-brush') {
+    } else if (toolValue === 'select-brush') {
       const points = draftPointsRef.current;
       if (points.length > 0) {
         if (points.length > 1) {
@@ -1150,6 +1355,8 @@ export function MapWorkspace({
         source.addFeature(cursor);
       }
     }
+    source.changed();
+    mapRef.current?.render();
   }, []);
 
   const clearDraft = useCallback(() => {
@@ -1313,7 +1520,10 @@ export function MapWorkspace({
       }
       const toolValue = toolRef.current;
       const original = event.originalEvent as PointerEvent;
-      if (!CUSTOM_TOOLS.has(toolValue) || original.button !== 0) {
+      if (
+        !CUSTOM_TOOLS.has(toolValue) ||
+        (original.button !== 0 && original.buttons !== 1)
+      ) {
         return;
       }
       const now = Date.now();
@@ -1983,6 +2193,43 @@ export function MapWorkspace({
   const deleteSelectedRef = useRef(deleteSelected);
   deleteSelectedRef.current = deleteSelected;
 
+  const deleteInspectedFeature = useCallback(() => {
+    const feature = selectedFeatureRef.current;
+    const collection = selectedFeaturesRef.current;
+    const count = collection?.getLength() ?? 0;
+    if (!feature || count <= 1) {
+      deleteSelectedRef.current();
+      return;
+    }
+    pushHistoryRef.current();
+    if (cardFeatureRef.current === feature) {
+      closeCardRef.current();
+    }
+    const layerId = String(feature.get('__layerId') ?? '');
+    feature.set('__selected', false, true);
+    layerRefs.current.get(layerId)?.source.removeFeature(feature);
+    markDirtyRef.current(layerId);
+    collection?.remove(feature);
+    const remaining = collection ? [...collection.getArray()] : [];
+    selectedCountRef.current = remaining.length;
+    setSelectedCount(remaining.length);
+    setSelectedSummary(
+      remaining.map((item) => ({
+        id: String(item.getId() ?? ''),
+        name: String(item.get('name') ?? ''),
+        kind: String(item.get('kind') ?? '')
+      }))
+    );
+    selectedFeatureRef.current = remaining[0] ?? null;
+    selectionHistoryRef.current = false;
+    setSelected(
+      remaining.length === 1 && remaining[0]
+        ? selectionFromFeature(remaining[0])
+        : null
+    );
+    modifyRef.current?.setActive(toolRef.current === 'select' && remaining.length > 0);
+  }, []);
+
   const updateSelected = useCallback(
     (patch: MapSelectionPatch) => {
       const feature = selectedFeatureRef.current;
@@ -1996,6 +2243,16 @@ export function MapWorkspace({
       const currentLayerId = String(feature.get('__layerId') ?? '');
       if (patch.kind) {
         const definition = mapKindDefinition(patch.kind);
+        if (definition.kind !== 'basic-line' && patch.color === undefined) {
+          feature.unset('color');
+        }
+        const currentLineStyle = mapLineStyleDefinition(feature.get('lineStyle'));
+        if (
+          currentLineStyle?.kinds &&
+          !currentLineStyle.kinds.includes(definition.kind)
+        ) {
+          feature.set('lineStyle', '');
+        }
         const geometryType = feature.getGeometry()?.getType();
         const category =
           geometryType === 'Point' || geometryType === 'MultiPoint'
@@ -2013,7 +2270,7 @@ export function MapWorkspace({
         const currentName = String(feature.get('name') ?? '');
         const autoName =
           !currentName ||
-          /^新(道路|铁路|航线|等高线|海岸线|河流|国界|城市|地标|区域|线条)$/.test(
+          /^新(道路|铁路|航线|基础线条|等高线|海岸线|河流|国界|城市|地标|区域|线条)$/.test(
             currentName
           );
         if (definition.layer !== currentLayerId) {
@@ -2023,17 +2280,15 @@ export function MapWorkspace({
             from.source.removeFeature(feature);
             target.source.addFeature(feature);
             feature.set('__layerId', definition.layer);
-            feature.set('kind', definition.kind);
-            if (!definition.classes.includes(String(feature.get('class') ?? ''))) {
-              feature.set('class', definition.defaultClass);
-            }
             from.source.changed();
             target.source.changed();
             markDirtyRef.current(currentLayerId);
             markDirtyRef.current(definition.layer);
           }
-        } else {
-          feature.set('kind', definition.kind);
+        }
+        feature.set('kind', definition.kind);
+        if (!definition.classes.includes(String(feature.get('class') ?? ''))) {
+          feature.set('class', definition.defaultClass);
         }
         if (autoName && patch.name === undefined) {
           feature.set('name', `新${definition.label}`);
@@ -2057,10 +2312,14 @@ export function MapWorkspace({
       if (patch.lineStyle !== undefined) {
         feature.set('lineStyle', mapLineStyleDefinition(patch.lineStyle)?.id ?? '');
       }
+      if (patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(patch.color)) {
+        feature.set('color', patch.color);
+      }
       if (
         patch.labelOffset !== undefined ||
         patch.labelMinZoom !== undefined ||
-        patch.labelPriority !== undefined
+        patch.labelPriority !== undefined ||
+        patch.labelLod !== undefined
       ) {
         const current =
           feature.get('label') &&
@@ -2077,6 +2336,9 @@ export function MapWorkspace({
         if (patch.labelPriority !== undefined) {
           current.priority = patch.labelPriority;
         }
+        if (patch.labelLod !== undefined) {
+          current.lod = patch.labelLod;
+        }
         feature.set('label', current);
       }
       if (patch.subMaps !== undefined) {
@@ -2086,6 +2348,18 @@ export function MapWorkspace({
       layerRefs.current.get(layerId)?.source.changed();
       markDirtyRef.current(layerId);
       setSelected(selectionFromFeature(feature));
+      const featureId = String(feature.getId() ?? '');
+      setSelectedSummary((previous) =>
+        previous.map((item) =>
+          item.id === featureId
+            ? {
+                ...item,
+                name: String(feature.get('name') ?? ''),
+                kind: String(feature.get('kind') ?? '')
+              }
+            : item
+        )
+      );
       if (cardFeatureRef.current === feature) {
         setCard(selectionFromFeature(feature));
       }
@@ -2139,6 +2413,27 @@ export function MapWorkspace({
       padding: [80, 80, 80, 80],
       duration: 260,
       maxZoom: view.getZoom() ?? 8
+    });
+  }, []);
+
+  const focusInspectedFeature = useCallback(() => {
+    const feature = selectedFeatureRef.current;
+    const view = viewRef.current;
+    if (!feature || !view) {
+      return;
+    }
+    const extent = feature.getGeometry()?.getExtent();
+    if (!extent) {
+      return;
+    }
+    const center: number[] = [
+      ((extent[0] ?? 0) + (extent[2] ?? 0)) / 2,
+      ((extent[1] ?? 0) + (extent[3] ?? 0)) / 2
+    ];
+    view.animate({
+      center,
+      resolution: Math.min(view.getResolution() ?? 1, 0.55),
+      duration: 260
     });
   }, []);
 
@@ -2564,12 +2859,15 @@ export function MapWorkspace({
           selection={selected}
           maps={maps}
           currentMapId={detail.id}
+          notes={detail.notes ?? { point: '', line: '', polygon: '' }}
           onUpdate={updateSelected}
+          onUpdateNotes={updateNotes}
           onPickDoc={pickDoc}
           onOpenDoc={onOpenDoc}
           onOpenMap={onOpenMap}
-          onFocus={focusSelected}
-          onDelete={deleteSelected}
+          onFocus={selectedCount > 1 ? focusInspectedFeature : focusSelected}
+          onDelete={selectedCount > 1 ? deleteInspectedFeature : deleteSelected}
+          onBack={selectedCount > 1 ? backToMultiSelect : undefined}
           onClose={() => selectFeature(null)}
         />
       )}
@@ -2589,18 +2887,27 @@ export function MapWorkspace({
           </div>
           <div className="map-multi-body">
             <div className="map-multi-count">{selectedCount}</div>
-            <p>已选择 {selectedCount} 个要素。按住 Shift 可以继续加选。</p>
+            <p>已选择 {selectedCount} 个要素。双击列表查看属性, 按住 Shift 可以继续加选。</p>
             {selectedSummary.length > 0 && (
               <ul className="map-multi-list">
-                {selectedSummary.slice(0, 8).map((item) => (
-                  <li key={item.id}>
-                    <span>{item.name || '未命名'}</span>
-                    <small>{mapKindLabel(item.kind)}</small>
+                {selectedSummary.map((item, index) => (
+                  <li key={`${item.id}:${index}`}>
+                    <button
+                      type="button"
+                      className="map-multi-item"
+                      title="双击查看属性"
+                      onDoubleClick={() => inspectSelectedFeature(item.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          inspectSelectedFeature(item.id);
+                        }
+                      }}
+                    >
+                      <span>{item.name || '未命名'}</span>
+                      <small>{mapKindLabel(item.kind)}</small>
+                    </button>
                   </li>
                 ))}
-                {selectedSummary.length > 8 && (
-                  <li className="map-multi-more">还有 {selectedSummary.length - 8} 个</li>
-                )}
               </ul>
             )}
           </div>

@@ -979,6 +979,9 @@ export default function App() {
             }
             onOpenDoc={(path) => void ws.openFile(path)}
             onOpenMap={(slug) => void ws.selectMap(section.id, slug)}
+            onUpdateNotes={(notes) =>
+              ws.updateMapMeta(section.id, map.slug, { notes })
+            }
             onRefresh={() => void ws.reloadActiveMap()}
           />
         );

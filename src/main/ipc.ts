@@ -352,6 +352,20 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
         };
       });
     }
+    if (value.notes !== undefined) {
+      const notes = requireObject(value.notes, 'notes');
+      patch.notes = {
+        ...(notes.point !== undefined
+          ? { point: requireString(notes.point, 'notes.point') }
+          : {}),
+        ...(notes.line !== undefined
+          ? { line: requireString(notes.line, 'notes.line') }
+          : {}),
+        ...(notes.polygon !== undefined
+          ? { polygon: requireString(notes.polygon, 'notes.polygon') }
+          : {})
+      };
+    }
     return workspace.world.updateMapMeta(patch);
   });
 

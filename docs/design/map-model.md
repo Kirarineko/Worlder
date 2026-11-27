@@ -77,6 +77,7 @@ maps/<map-slug>/
     roads.geojson
     railways.geojson
     routes.geojson
+    lines.geojson
     regions.geojson
   strokes/
     contours.geojson
@@ -107,10 +108,12 @@ maps/<map-slug>/
   },
   "extent": { "width": 8192, "height": 6144 },
   "zoom": { "min": 0, "max": 6 },
+  "notes": { "point": "", "line": "", "polygon": "" },
   "style": "styles/map.json",
   "layers": [
     { "id": "cities", "type": "features", "file": "layers/cities.geojson", "visible": true },
     { "id": "roads", "type": "features", "file": "layers/roads.geojson", "visible": true },
+    { "id": "lines", "type": "features", "file": "layers/lines.geojson", "visible": true },
     { "id": "contours", "type": "strokes", "file": "strokes/contours.geojson", "visible": true }
   ]
 }
@@ -119,7 +122,8 @@ maps/<map-slug>/
 - `id` 是稳定 ID, 用 ULID, 不用文件路径做引用.
 - `type` 第一版只有 `image`; 以后可以加 `geo`.
 - `layers` 的顺序就是渲染顺序.
-- `visible` 是默认可见性; 用户改动存本地状态, 不写回 Git.
+- `visible` 是默认可见性, 用户改动写回 `map.json`.
+- `notes` 是该地图的点, 线, 面三类通用笔记, 只用于编辑器提示, 不影响渲染.
 - `style` 指向样式文件.
 - `zoom` 是允许的缩放范围, 可以是小数.
 - 路径都相对 `map.json` 所在目录.
@@ -156,11 +160,11 @@ maps/<map-slug>/
 
 | 字段 | 说明 |
 | --- | --- |
-| `kind` | `city`, `landmark`, `road`, `rail`, `air`, `region` |
-| `class` | 由 `kind` 决定, 例如 `capital`, `city`, `town`, `village` |
+| `kind` | `city`, `landmark`, `road`, `rail`, `air`, `basic-line`, `region` |
+| `class` | 由 `kind` 决定, 例如 `capital`, `city`, `town`, `village`; `basic-line` 没有等级 |
 | `name` | 显示名称 |
 | `entryId` | 关联的文档条目 ID, 可空 |
-| `label` | 标签偏移, 最小缩放和优先级, 可空 |
+| `label` | 标签偏移, 最小缩放, 优先级和线要素 LOD 模式, 可空 |
 | `subMaps` | 子地图列表, 可空 |
 
 - 要素 ID 用稳定 ID, 不用数组下标.
@@ -211,9 +215,9 @@ maps/<map-slug>/
     "village": { "minZoom": 6, "symbol": "village", "size": 8 }
   },
   "road": {
-    "highway": { "minZoom": 0, "width": 3, "color": "#d8b36a" },
-    "main": { "minZoom": 3, "width": 2, "color": "#b89552" },
-    "local": { "minZoom": 5, "width": 1, "color": "#8f7440" }
+    "highway": { "minZoom": 0, "width": 3, "color": "#b8860b" },
+    "main": { "minZoom": 3, "width": 2, "color": "#e3b341" },
+    "local": { "minZoom": 5, "width": 1, "color": "#ffffff" }
   },
   "contour": {
     "default": { "minZoom": 3, "width": 1.5, "color": "#8a6a3a" }
@@ -222,9 +226,14 @@ maps/<map-slug>/
 ```
 
 - `minZoom` 是该 class 开始显示的最小缩放级别.
+- 道路按等级着色: 高速深黄, 主干黄, 小路白.
+- 铁路默认双色交错加描边: 干线黑白, 支线灰白.
 - 作者只判断 class, 不写具体缩放数字.
 - 没有 `class` 时用 `default`.
 - 标签用 `label.minZoom` 和 `label.priority`; 第一版用 OpenLayers 的 `declutter` 加手动偏移.
+- 线要素的 `label.lod` 有两种模式: `hide` 完全隐藏, `collapse` 收缩为 1px 线条; 默认 `hide`.
+- LOD 隐藏标签时, 城市保留直径 3px 的小点, 普通地标不渲染图标.
+- 线要素低于 `label.minZoom` 时按 `label.lod` 隐藏或收缩, 不再只隐藏文字.
 - 符号第一版一个 class 一个图标, 大小随缩放调整; 以后再加多级图标.
 - LOD 只控制矢量要素和线稿, 不给底图增加细节.
 
