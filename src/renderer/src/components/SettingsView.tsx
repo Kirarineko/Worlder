@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AppVersions, GitIdentity, GitStatusData, WorldInfo } from '@shared/types';
 import { DEFAULT_CREATURE_LEVELS } from '@shared/creatures';
+import { AssistantSettingsPanel } from './AssistantSettingsPanel';
 
 interface Props {
   world: WorldInfo;
@@ -366,6 +367,8 @@ export function SettingsView({
           </div>
         </section>
 
+        <AssistantSettingsPanel />
+
         <section className="settings-section">
           <div className="settings-section-head">
             <h2>
@@ -483,6 +486,8 @@ export function SettingsView({
             <span className="kbd">Ctrl+Shift+F</span>
             <span>Git</span>
             <span className="kbd">Ctrl+Shift+G</span>
+            <span>AI 助手</span>
+            <span className="kbd">Ctrl+Shift+A</span>
             <span>保存当前文档</span>
             <span className="kbd">Ctrl+S</span>
             <span>关闭当前标签页</span>

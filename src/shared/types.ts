@@ -581,6 +581,7 @@ export interface EditorPreferences {
 
 export interface LayoutPreferences {
   explorerWidth: number;
+  assistantWidth: number;
 }
 
 export interface AppPreferences {

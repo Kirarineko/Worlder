@@ -1,4 +1,6 @@
+import { join } from 'node:path';
 import { app, BrowserWindow, Menu } from 'electron';
+import { AssistantService } from './assistant/service';
 import { errorMessage } from './errors';
 import { gitVersion } from './git';
 import { registerIpc } from './ipc';
@@ -16,6 +18,7 @@ if (!app.isPackaged && process.env.WORLDER_DEBUG_PORT) {
 const hasLock = app.requestSingleInstanceLock();
 let mainWindow: BrowserWindow | null = null;
 let workspace: Workspace | null = null;
+let assistant: AssistantService | null = null;
 const state = {
   gitVersion: null as string | null,
   lastWorldError: null as string | null
@@ -41,6 +44,7 @@ if (!hasLock) {
     state.gitVersion = await gitVersion();
     const settings = new SettingsService();
     workspace = new Workspace();
+    assistant = new AssistantService(workspace, settings, join(__dirname, 'assistant.js'));
 
     const recent = settings.recentWorlds();
     if (recent[0]) {
@@ -53,7 +57,7 @@ if (!hasLock) {
       }
     }
 
-    registerIpc({ workspace, settings, state });
+    registerIpc({ workspace, settings, assistant, state });
     registerAssetProtocol(workspace);
 
     mainWindow = createMainWindow();
@@ -84,6 +88,7 @@ if (!hasLock) {
   });
 
   app.on('will-quit', () => {
+    assistant?.dispose();
     workspace?.close();
   });
 }

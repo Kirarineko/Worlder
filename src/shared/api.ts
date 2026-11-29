@@ -1,4 +1,13 @@
 import type {
+  AssistantEvent,
+  AssistantModelRef,
+  AssistantRuntimeStatus,
+  AssistantSessionSnapshot,
+  AssistantSessionSummary,
+  AssistantSettingsUpdate,
+  AssistantSettingsView
+} from './assistant';
+import type {
   Bootstrap,
   CreateCreatureInput,
   CreateCreatureResult,
@@ -82,6 +91,25 @@ export interface WorlderApi {
   recentFiles(): Promise<string[]>;
   setRecentFiles(files: string[]): Promise<void>;
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
+  assistantSettings(): Promise<AssistantSettingsView>;
+  assistantUpdateSettings(input: AssistantSettingsUpdate): Promise<AssistantSettingsView>;
+  assistantDefaultModel(model: AssistantModelRef | null): Promise<AssistantSettingsView>;
+  assistantStatus(): Promise<AssistantRuntimeStatus>;
+  assistantModels(): Promise<void>;
+  assistantRestart(): Promise<AssistantRuntimeStatus>;
+  assistantListSessions(): Promise<AssistantSessionSummary[]>;
+  assistantCreateSession(model: AssistantModelRef | null): Promise<AssistantSessionSummary>;
+  assistantGetSession(sessionID: string): Promise<AssistantSessionSnapshot>;
+  assistantDeleteSession(sessionID: string): Promise<void>;
+  assistantPrompt(sessionID: string, text: string): Promise<void>;
+  assistantInterrupt(sessionID: string): Promise<void>;
+  assistantSwitchModel(sessionID: string, model: AssistantModelRef): Promise<void>;
+  assistantRevert(sessionID: string, messageID: string): Promise<void>;
+  assistantPermissionReply(
+    sessionID: string,
+    requestID: string,
+    decision: 'once' | 'always' | 'reject'
+  ): Promise<void>;
   gitStatus(): Promise<GitStatusData>;
   gitLog(limit?: number): Promise<GitCommit[]>;
   gitBranches(): Promise<GitBranch[]>;
@@ -104,6 +132,7 @@ export interface WorlderApi {
   onWorldChanged(listener: (event: WorldChangeEvent) => void): () => void;
   onGitChanged(listener: () => void): () => void;
   onBeforeClose(listener: () => void): () => void;
+  onAssistantEvent(listener: (event: AssistantEvent) => void): () => void;
   closeReady(): void;
 }
 

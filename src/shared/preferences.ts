@@ -11,7 +11,8 @@ export const DEFAULT_EDITOR_PREFERENCES: EditorPreferences = {
 };
 
 export const DEFAULT_LAYOUT_PREFERENCES: LayoutPreferences = {
-  explorerWidth: 284
+  explorerWidth: 284,
+  assistantWidth: 380
 };
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
@@ -38,10 +39,14 @@ export function normalizeLayoutPreferences(
   value: Partial<LayoutPreferences> | null | undefined
 ): LayoutPreferences {
   const width = Number(value?.explorerWidth);
+  const assistantWidth = Number(value?.assistantWidth);
   return {
     explorerWidth: Number.isFinite(width)
       ? Math.max(220, Math.min(460, Math.round(width)))
-      : DEFAULT_LAYOUT_PREFERENCES.explorerWidth
+      : DEFAULT_LAYOUT_PREFERENCES.explorerWidth,
+    assistantWidth: Number.isFinite(assistantWidth)
+      ? Math.max(320, Math.min(560, Math.round(assistantWidth)))
+      : DEFAULT_LAYOUT_PREFERENCES.assistantWidth
   };
 }
 

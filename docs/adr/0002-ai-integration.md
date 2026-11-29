@@ -2,7 +2,7 @@
 
 - **状态**: 方向已确认 (OpenCode V2 SDK 为唯一 AI 运行时, 不分叉, 不提供 MCP; 项目插件需显式信任, `AGENTS.md` 默认加载); 详细方案待定, 尚未开工
 - **日期**: 2026-11-15
-- **更新**: 2026-11-22
+- **更新**: 2026-11-29
 - **相关**: [ADR-0001 技术栈基线](0001-tech-stack.md), [内置助手设计](../design/assistant.md), [AGENTS.md](../../AGENTS.md)
 
 ## 决策更新 (2026-11-22)
@@ -14,11 +14,20 @@
 3. SDK 运行在 Electron utility process, 不开 HTTP 监听; 渲染进程通过 IPC 通信.
 4. 安全模型采用 OpenCode 默认权限体系. 保留 bash, 文件读写, 网络, subagent 等一般 coding agent 能力; 不另建沙箱或自定义审批层.
 5. 只对 Git 做硬限制: AI 工具不能执行 `git` 或 `gh`, 不能读写 `.git`, `.gitignore`, `.gitattributes`; 提交和 checkpoint 只在主进程.
-6. 通过 OpenCode 插件增加 World Operations 定制工具.
+6. 通过 OpenCode 插件增加 World Operations 定制工具, 只提供世界观检索和地图编辑; 文档编辑使用内置文件工具.
 7. 不配置 MCP server, 不对外提供 MCP. OpenCode 自带的 MCP 客户端代码保留在依赖中, 但不启用.
 8. 系统提示词可以完全替换: `agents.<id>.system` 替换基础 prompt, `session.hook("context")` 清空 `event.system` 后写入 Worlder prompt. compaction, generate, title 等辅助请求需要单独覆盖.
 9. 固定 OpenCode 2.3.2, 不自动更新, 升级前跑插件契约和权限回归.
 10. 世界根目录和子目录的 `AGENTS.md` 默认加载. 世界目录里的 `.opencode` 插件和项目插件默认不加载; 用户明确信任后才启用.
+
+## 决策更新 (2026-11-29)
+
+World Operations 的职责收窄:
+
+1. 去掉文档编辑工具. 文档的读取, 新建, 修改和移动使用 OpenCode 内置的 `read`, `write`, `edit`, `patch` 和 `bash`.
+2. World Operations 只保留世界观检索, 地图检索和地图编辑.
+3. 地图编辑仍生成提案, 用户接受后由主进程落盘.
+4. 文档写入作为普通工具调用直接执行, 依赖 OpenCode 权限规则和 snapshot, 不走领域提案.
 
 ### 被取代的旧决策
 
@@ -100,7 +109,7 @@ AI 可以使用:
 - glob, grep.
 - 网络和 web search.
 - subagent, skill, command.
-- World Operations 定制工具.
+- World Operations 检索和地图编辑工具.
 
 不另建沙箱, 不自定义 shell 扫描器, 不限制目录访问. 权限行为以 OpenCode 配置为准.
 
@@ -124,13 +133,16 @@ World Operations 仍然需要, 但它是 OpenCode 的定制工具, 不是对外�
 
 | 类别 | 操作示例 | 权限级别 |
 | --- | --- | --- |
-| 检索 | `search_world`, `read_document`, `list_links` | read |
-| 文档 | `create_document`, `patch_document`, `move_document`, `link_documents` | propose-write |
-| 地图 | `list_maps`, `get_map_region`, `add_marker`, `describe_region` | propose-write |
+| 文档检索 | `search_world`, `read_document`, `list_links` | read |
+| 地图检索 | `list_maps`, `get_map_region`, `capture_region` | read |
+| 地图编辑 | `add_marker`, 后续的移动和删除 | propose-write |
 | 时间线 | `query_timeline`, `check_timeline` | read |
 | 一致性 | `check_consistency`, `find_orphans` | read |
 
-用一份 schema 定义参数和返回值, 通过 `ctx.tool.transform` 注册. World Operations 自己的路径校验, 世界边界和审计日志在服务层统一实现.
+- 文档编辑不经过 World Operations. AI 用 OpenCode 内置的 `read`, `write`, `edit` 和 `patch` 直接修改 Markdown.
+- World Operations 只读世界观内容; 地图编辑走结构化工具, 由服务层校验并生成提案. 内置文件工具直接修改地图文件时, 按普通文件编辑处理.
+- 地图编辑生成结构化变更, 用户在右侧栏接受后由主进程落盘.
+- 用一份 schema 定义参数和返回值, 通过 `ctx.tool.transform` 注册. World Operations 自己的路径校验, 世界边界和审计日志在服务层统一实现.
 
 ### 5. 系统提示词可以完全替换
 
@@ -260,7 +272,7 @@ Git 规则:
 2. **配置与权限**: provider, model, key, OpenCode 配置, 默认权限, Git deny 规则, 插件信任流程.
 3. **系统提示词**: `worlder` agent, context hook, compaction/generate/title 覆盖, 多 provider 回归.
 4. **右侧栏**: session, 流式事件, 工具卡片, 审批, diff, subagent, checkpoint.
-5. **定制工具**: World Operations, 提案写入, 地图和时间线工具.
+5. **定制工具**: World Operations 文档检索, 地图检索与编辑, 时间线和一致性检查.
 6. **场景打磨**: 续写, 生成条目, 一致性检查, 地图区域描述.
 
 AI 第一版包含第 1 到第 5 项, 第 6 项持续迭代. "第一版" 指能力范围, 可以拆成多个实现里程碑.
@@ -285,7 +297,7 @@ AI 第一版包含第 1 到第 5 项, 第 6 项持续迭代. "第一版" 指能�
 - 自写 UI, 不受 TUI 或 desktop 限制.
 - 社区验证过的权限模型, 自建安全代码更少.
 - 系统提示词和工具都可以通过插件定制.
-- World Operations 作为领域工具, 与一般 coding 工具共存.
+- World Operations 负责世界观检索和地图编辑; 文档编辑复用 OpenCode 的内置文件工具.
 
 **成本与风险**
 

@@ -22,6 +22,8 @@ describe('preferences', () => {
   it('normalizes explorer width', () => {
     expect(normalizeLayoutPreferences({ explorerWidth: 100 }).explorerWidth).toBe(220);
     expect(normalizeLayoutPreferences({ explorerWidth: 999 }).explorerWidth).toBe(460);
+    expect(normalizeLayoutPreferences({ assistantWidth: 100 }).assistantWidth).toBe(320);
+    expect(normalizeLayoutPreferences({ assistantWidth: 999 }).assistantWidth).toBe(560);
   });
 
   it('falls back to defaults for invalid settings', () => {

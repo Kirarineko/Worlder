@@ -10,7 +10,6 @@
 - AI 运行时使用 OpenCode V2 SDK.
 - 不 fork OpenCode. 使用 `@opencode/sdk` 加服务端插件和自写 React UI.
 - 不使用 OpenCode TUI 和 desktop.
-- 不配置 MCP server, 不对外提供 MCP.
 - 保留 bash, 文件读写, 网络, subagent 等一般 coding agent 能力.
 - 只对 Git 做硬限制. 提交和 checkpoint 只在主进程.
 - 世界根目录和子目录的 `AGENTS.md` 默认加载.
@@ -18,21 +17,17 @@
 
 ## 阶段
 
-AI 第一版:
-
 - 左侧 `AI 配置`.
 - OpenCode SDK 运行在 utility process, 随应用分发, 用户不需要安装 OpenCode.
 - 右侧 Harness 栏, 可以聊天, 带上下文, 显示工具调用, 审批, diff 和 subagent.
 - 系统提示词完全替换.
 - `AGENTS.md` 默认加载.
 - 项目插件信任提示, 未信任插件不加载.
-- World Operations 定制工具.
-- 领域写入的提案, diff, 接受/拒绝.
+- World Operations 检索和地图编辑工具.
+- 地图编辑的 diff, 接受/拒绝.
 - bash, 文件写入和网络工具的权限管理.
 - Git 命令和 `.git` 路径拦截.
 - 会话 checkpoint 和 OpenCode snapshot.
-
-`AI 第一版` 指第一个可用的 AI 版本, 可以拆成多个实现里程碑, 但不能跳过运行时, 右侧栏和权限闭环.
 
 ## 左侧 AI 配置
 
@@ -41,7 +36,6 @@ AI 第一版:
 内容:
 
 - Provider: DeepSeek, OpenAI 兼容接口, Anthropic, Gemini, Ollama, LM Studio.
-- 不接入 OpenCode Console 或自带订阅; 只使用用户自己的 Provider 和 Key.
 - 模型列表和默认模型.
 - API Key, Base URL. Key 只存主进程和系统钥匙串.
 - OpenCode 运行时: 版本, 状态, 启动, 停止, 重启, 日志入口.
@@ -77,8 +71,7 @@ AI 第一版:
 
 布局:
 
-- 顶部: 当前会话, 模型, 新会话, 历史, 关闭.
-- 上下文条: 当前文档, 选区, 地图视口, 相关条目.
+- 顶部: 当前会话, 新会话, 历史, 关闭.
 - 中间: 聊天流, 工具调用卡片, 审批卡片, 提案卡片, diff, 接受/拒绝, 回滚.
 - 底部: 输入框, 附加上下文, 模型选择, 发送/停止.
 - 详情抽屉: trajectory, 工具参数, 耗时, token, subagent.
@@ -91,7 +84,7 @@ AI 第一版:
 - 流式文本, 工具调用, 权限请求, subagent 和错误都通过事件推送.
 - 工具卡片显示命令, cwd, 参数摘要和结果.
 - 权限卡片显示请求来源, 资源, 影响范围, 支持一次, 始终允许, 拒绝.
-- diff 卡片区分 "待审提案" 和 "已执行命令".
+- diff 卡片区分 "待审地图编辑" 和 "已执行的文档编辑".
 
 ## OpenCode SDK
 
@@ -100,7 +93,6 @@ AI 第一版:
 - 运行在 Electron utility process, 崩溃不影响主应用.
 - 主进程启动和停止 SDK, 管理配置, 数据库路径, 密钥和日志.
 - 使用固定配置, 不把世界目录的 `opencode.json` 当作运行时配置; 只读取其中的插件清单用于信任提示. `.opencode` 插件不自动加载, `AGENTS.md` 由 Worlder 读取注入, 受信任插件显式传给 SDK.
-- 插件通过 IPC 调主进程 World Operations, 不在 utility process 里直接读写世界.
 - 渲染进程不直接连 SDK, 只和主进程说话.
 - 包一层 `AssistantRuntime`, 以后可以换实现.
 - feature flag, OpenCode 挂了不影响主应用启动.
@@ -196,40 +188,50 @@ OpenCode 内置工具:
 - 网络和 web search.
 - subagent, skill, command, question.
 
-自定义工具:
+文档编辑只使用 OpenCode 内置工具:
 
-- World Operations: 文档检索, 文档写入, 地图, 时间线, 一致性检查.
-- 提案写入: 生成 diff, 等待用户接受.
-- 地图工具: 查询区域, 添加地标, 描述区域.
+- 读取和搜索用 `read`, `glob` 和 `grep`; 新建和修改用 `write`, `edit` 和 `patch`; 移动或批量操作可以用 `bash`.
+- World Operations 不提供 `create_document`, `patch_document`, `move_document`, `link_documents` 等文档写工具.
+- 文档格式, frontmatter 字段, 板块目录结构和链接约定写进系统提示词, 不靠定制工具保证.
+- 文件监听会增量更新索引, 全文和链接; 移动或重命名文档后不需要 World Operations 额外写索引.
+- 编辑结果作为普通工具卡片和 diff 展示, 由 OpenCode 权限规则和 snapshot 约束.
+
+World Operations 只提供世界观检索和地图编辑:
+
+- 文档检索: `search_world`, `read_document`, `list_links`; 相关条目和全文搜索走世界索引.
+- 地图检索: `list_maps`, `get_map_region`, `capture_region`.
+- 地图编辑: `add_marker` 等结构化修改; 第一版先做新增地标, 移动和删除后续再加.
+- 时间线和一致性: `query_timeline`, `check_timeline`, `check_consistency`, `find_orphans`.
+- 除地图编辑外, 其他 World Operations 工具都是只读.
+- 地图编辑生成 diff, 由右侧栏展示, 用户接受后由主进程落盘.
 
 不允许:
 
 - AI 执行 `git` 或 `gh`.
 - AI 读取或修改 `.git`, `.gitignore`, `.gitattributes`.
 - AI 创建提交, 分支, tag 或 push.
-- 配置 MCP server 或对外提供 MCP.
 
-World Operations 是 OpenCode 的定制工具. 它不导出 MCP, 也不对外提供 HTTP 接口.
+World Operations 是 OpenCode 的定制工具. 它不对外提供 HTTP 接口.
 
 ## 写入路径
 
-领域写入:
+文档写入:
 
-1. AI 调用 World Operations.
-2. 服务层生成建议补丁.
-3. 右侧栏显示 diff.
-4. 用户接受后, 主进程落盘并提交.
-5. 拒绝后, 提案丢弃, 原因返回模型.
-
-直接写入:
-
-1. AI 通过 bash, edit, write 或 patch 修改工作区.
+1. AI 通过 OpenCode 内置的 `write`, `edit` 或 `patch` 修改 Markdown.
 2. OpenCode 权限规则决定是否暂停.
-3. 命令或编辑直接执行, 不逐条生成提案.
+3. 编辑直接执行, 工具卡片展示参数, 结果和 diff.
 4. OpenCode snapshot 记录每一步的文件变化.
 5. 会话结束展示完整变更, 支持整体回滚.
 
-两条路径必须在 UI 上分开显示. 不要把 bash 已经执行的写入伪装成待审提案.
+地图编辑提案:
+
+1. AI 调用 World Operations 的地图编辑工具.
+2. 服务层校验参数, 世界边界和要素 ID, 生成结构化变更.
+3. 右侧栏显示地图变更摘要和 diff.
+4. 用户接受后, 主进程写入 `map.json` 和 GeoJSON.
+5. 拒绝后, 变更丢弃, 原因返回模型.
+
+文档编辑和地图编辑必须在 UI 上分开显示. 不要把已经执行的文档编辑伪装成待审提案, 也不要把地图编辑说成普通文件修改. 如果 AI 直接用内置文件工具修改地图文件, 按普通文件编辑显示, 不冒充地图提案.
 
 ## 权限
 
@@ -290,7 +292,6 @@ Git 不是完整安全网:
 
 ## 单一信任模型
 
-- 只有 OpenCode 一条链路, 没有外部 MCP 客户端.
 - 所有工具调用走 OpenCode 的权限, 审计和日志.
 - 不另建一套内置安全层.
 - 以后若要增加外部集成, 必须新开 ADR, 重新设计边界.
@@ -312,10 +313,10 @@ Git 不是完整安全网:
 4. 主进程启动随应用附带的 OpenCode SDK utility process, 加载固定配置, Worlder 插件和已信任项目插件.
 5. 渲染进程通过主进程发送消息, 上下文和审批.
 6. OpenCode 调用工具, 需要审批时暂停.
-7. 领域写操作生成提案, 右侧栏展示 diff.
-8. 直接写入通过 bash 或 edit 执行, OpenCode snapshot 记录变化.
-9. 用户接受提案后, 主进程落盘并创建 Git 提交.
-10. 会话结束, 主进程展示变更, 支持整体回滚.
+7. 文档编辑通过 `write`, `edit` 或 `patch` 直接执行, 右侧栏展示工具卡片和 diff, snapshot 记录变化.
+8. 地图编辑通过 World Operations 生成提案, 右侧栏展示变更摘要.
+9. 用户接受地图提案后, 主进程落盘.
+10. 会话结束, 主进程展示变更, 支持整体回滚; Git 提交仍由用户在 Git 面板完成.
 
 ## 第一版不做
 
@@ -326,7 +327,6 @@ Git 不是完整安全网:
 - npm 包插件和全局 OpenCode 插件.
 - 项目 `opencode.json` 的非插件配置.
 - 多 Agent 并行 UI.
-- 语音和图片输入.
 
 ## 验收
 
@@ -346,9 +346,10 @@ Git 不是完整安全网:
 - 聊天可以流式输出.
 - 上下文条可以显示当前文档, 选区, 地图视口, 相关条目.
 - 工具调用, 审批卡片和 subagent 可以显示.
-- World Operations 定制工具可以调用.
-- 领域写操作可以 diff, 接受, 拒绝.
-- 直接写入可以通过 bash 或 edit 执行.
+- World Operations 的文档检索, 地图检索和地图编辑工具可以调用.
+- World Operations 不提供文档写工具.
+- 文档修改通过 OpenCode 内置的 `write`, `edit` 和 `patch` 完成.
+- 地图编辑可以 diff, 接受, 拒绝.
 - 会话 checkpoint 包含未跟踪文件, 可以整体回滚.
 - OpenCode snapshot 可以按步骤回滚.
 - Git 命令和 `.git` 路径被拦截.

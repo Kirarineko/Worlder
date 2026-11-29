@@ -38,6 +38,7 @@ import type {
 } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
 import { ActivityRail } from './components/ActivityRail';
+import { AssistantSidebar } from './components/AssistantSidebar';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
 import { CreatureDialog } from './components/CreatureDialog';
 import { CreatureExplorer } from './components/CreatureExplorer';
@@ -70,6 +71,7 @@ import {
 } from '@shared/preferences';
 import type { EditorPreferences } from '@shared/types';
 import { flushAllSaves } from './state/saveRegistry';
+import { AssistantProvider } from './state/useAssistant';
 import { useWorkspace } from './state/useWorkspace';
 import type { OpenTab } from './state/types';
 
@@ -134,6 +136,10 @@ export default function App() {
   const [explorerWidth, setExplorerWidth] = useState(
     DEFAULT_LAYOUT_PREFERENCES.explorerWidth
   );
+  const [assistantWidth, setAssistantWidth] = useState(
+    DEFAULT_LAYOUT_PREFERENCES.assistantWidth
+  );
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [resizing, setResizing] = useState(false);
   const widthRef = useRef(explorerWidth);
   widthRef.current = explorerWidth;
@@ -162,6 +168,7 @@ export default function App() {
     preferencesRef.current = preferences.editor;
     setEditorPreferences(preferences.editor);
     setExplorerWidth(preferences.layout.explorerWidth);
+    setAssistantWidth(preferences.layout.assistantWidth);
   }, [ws.boot]);
 
   useEffect(() => {
@@ -249,6 +256,13 @@ export default function App() {
     },
     [ws.pushToast]
   );
+
+  const openAssistantSettings = useCallback(() => {
+    ws.openSettings();
+    window.setTimeout(() => {
+      document.querySelector('.assistant-settings')?.scrollIntoView({ block: 'start' });
+    }, 160);
+  }, [ws.openSettings]);
 
   const updateEditorPreferences = useCallback(
     (patch: Partial<EditorPreferences>) => {
@@ -879,6 +893,11 @@ export default function App() {
       }
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+      if (mod && event.shiftKey && key === 'a') {
+        event.preventDefault();
+        setAssistantOpen((value) => !value);
+        return;
+      }
       if (mod && !event.shiftKey && key === 'b') {
         event.preventDefault();
         ws.toggleHome();
@@ -1384,7 +1403,8 @@ export default function App() {
   const showExplorer = Boolean(world);
 
   return (
-    <div className={`app platform-${ws.platform}${resizing ? ' resizing' : ''}`}>
+    <AssistantProvider worldRoot={world?.root ?? null}>
+      <div className={`app platform-${ws.platform}${resizing ? ' resizing' : ''}`}>
       <TitleBar
         world={world}
         activeTab={activeTab}
@@ -1398,6 +1418,8 @@ export default function App() {
         onOpenSearch={() => world && ws.openSearch()}
         onOpenGit={() => world && ws.openGit()}
         onOpenSettings={() => world && ws.openSettings()}
+        assistantOpen={assistantOpen}
+        onToggleAssistant={() => setAssistantOpen((value) => !value)}
       />
 
       {world ? (
@@ -1451,6 +1473,18 @@ export default function App() {
                 {workspaceContent}
               </div>
             </main>
+            {assistantOpen && (
+              <AssistantSidebar
+                width={assistantWidth}
+                onWidthChange={setAssistantWidth}
+                onWidthCommit={(nextWidth) => {
+                  setAssistantWidth(nextWidth);
+                  persistPreferences({ layout: { assistantWidth: nextWidth } });
+                }}
+                onClose={() => setAssistantOpen(false)}
+                onOpenSettings={openAssistantSettings}
+              />
+            )}
           </div>
           <StatusBar
             world={world}
@@ -1479,6 +1513,7 @@ export default function App() {
       <CreatureDialog request={ws.creatureDialog} onClose={ws.closeCreatureDialog} />
       <MapDialog request={ws.mapDialog} onClose={ws.closeMapDialog} />
       <Toasts toasts={ws.toasts} onRemove={ws.removeToast} />
-    </div>
+      </div>
+    </AssistantProvider>
   );
 }

@@ -1,6 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import type {
+  AssistantModelRef,
+  AssistantSettingsUpdate
+} from '../shared/assistant';
+import type {
   AppErrorPayload,
   AppResult,
   Bootstrap,
@@ -21,6 +25,7 @@ import type {
   UpdateMapOrganizationInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
+import type { AssistantService } from './assistant/service';
 import { SettingsService } from './settings';
 import type { Workspace } from './workspace';
 
@@ -32,6 +37,7 @@ interface IpcState {
 interface IpcDependencies {
   workspace: Workspace;
   settings: SettingsService;
+  assistant: AssistantService;
   state: IpcState;
 }
 
@@ -93,12 +99,31 @@ function requireObject(value: unknown, field: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function optionalModelRef(value: unknown, field: string): AssistantModelRef | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const raw = requireObject(value, field);
+  return {
+    providerID: requireString(raw.providerID, `${field}.providerID`),
+    modelID: requireString(raw.modelID, `${field}.modelID`)
+  };
+}
+
+function requireModelRef(value: unknown, field: string): AssistantModelRef {
+  const model = optionalModelRef(value, field);
+  if (!model) {
+    throw new AppError('INVALID_ARGUMENT', `${field} 不能为空`);
+  }
+  return model;
+}
+
 function focusWindow(): BrowserWindow | null {
   const windows = BrowserWindow.getAllWindows();
   return windows[0] ?? null;
 }
 
-export function registerIpc({ workspace, settings, state }: IpcDependencies): void {
+export function registerIpc({ workspace, settings, assistant, state }: IpcDependencies): void {
   workspace.on('changed', (event) => {
     if (event.paths.length > 0) {
       for (const win of BrowserWindow.getAllWindows()) {
@@ -109,6 +134,12 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
       for (const win of BrowserWindow.getAllWindows()) {
         win.webContents.send(IPC.eventGitChanged);
       }
+    }
+  });
+
+  assistant.on('event', (event) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(IPC.eventAssistant, event);
     }
   });
 
@@ -143,6 +174,7 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
+    await assistant.stop();
     const info = await workspace.create(result.filePaths[0] as string);
     settings.addRecent(info.root, info.title);
     state.lastWorldError = null;
@@ -162,6 +194,7 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
+    await assistant.stop();
     const info = await workspace.open(result.filePaths[0] as string);
     settings.addRecent(info.root, info.title);
     state.lastWorldError = null;
@@ -169,14 +202,16 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
   });
 
   register(IPC.openWorldPath, async (path) => {
+    await assistant.stop();
     const info = await workspace.open(requireString(path, 'path'));
     settings.addRecent(info.root, info.title);
     state.lastWorldError = null;
     return info;
   });
 
-  register(IPC.closeWorld, () => {
+  register(IPC.closeWorld, async () => {
     workspace.close();
+    await assistant.stop();
   });
 
   register(IPC.refreshWorld, () => workspace.world.reload());
@@ -499,6 +534,63 @@ export function registerIpc({ workspace, settings, state }: IpcDependencies): vo
   register(IPC.updatePreferences, (patch) => {
     const value = requireObject(patch, 'patch');
     return settings.updatePreferences(value as PreferencesPatch);
+  });
+
+  register(IPC.assistantSettings, () => assistant.settingsView());
+
+  register(IPC.assistantUpdateSettings, (input) => {
+    const value = requireObject(input, 'input');
+    return assistant.updateSettings(value as unknown as AssistantSettingsUpdate);
+  });
+
+  register(IPC.assistantDefaultModel, (model) =>
+    assistant.setDefaultModel(optionalModelRef(model, 'model'))
+  );
+
+  register(IPC.assistantStatus, () => assistant.getStatus());
+  register(IPC.assistantModels, () => assistant.refreshModels());
+  register(IPC.assistantRestart, () => assistant.restart());
+  register(IPC.assistantListSessions, () => assistant.listSessions());
+  register(IPC.assistantCreateSession, (model) =>
+    assistant.createSession(optionalModelRef(model, 'model'))
+  );
+  register(IPC.assistantGetSession, (sessionID) =>
+    assistant.getSession(requireString(sessionID, 'sessionID'))
+  );
+  register(IPC.assistantDeleteSession, (sessionID) =>
+    assistant.deleteSession(requireString(sessionID, 'sessionID'))
+  );
+  register(IPC.assistantPrompt, (sessionID, text) =>
+    assistant.prompt(
+      requireString(sessionID, 'sessionID'),
+      requireString(text, 'text')
+    )
+  );
+  register(IPC.assistantInterrupt, (sessionID) =>
+    assistant.interrupt(requireString(sessionID, 'sessionID'))
+  );
+  register(IPC.assistantSwitchModel, (sessionID, model) =>
+    assistant.switchModel(
+      requireString(sessionID, 'sessionID'),
+      requireModelRef(model, 'model')
+    )
+  );
+  register(IPC.assistantRevert, (sessionID, messageID) =>
+    assistant.revert(
+      requireString(sessionID, 'sessionID'),
+      requireString(messageID, 'messageID')
+    )
+  );
+  register(IPC.assistantPermissionReply, (sessionID, requestID, decision) => {
+    const value = requireString(decision, 'decision');
+    if (value !== 'once' && value !== 'always' && value !== 'reject') {
+      throw new AppError('INVALID_ARGUMENT', 'decision 无效');
+    }
+    return assistant.replyPermission(
+      requireString(sessionID, 'sessionID'),
+      requireString(requestID, 'requestID'),
+      value
+    );
   });
 
   register(IPC.gitStatus, () => workspace.git.status());

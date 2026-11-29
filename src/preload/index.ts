@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AssistantEvent } from '../shared/assistant';
 import type { WorlderApi } from '../shared/api';
 import { IPC } from '../shared/ipc';
 import type { AppResult } from '../shared/types';
@@ -60,6 +61,24 @@ const api: WorlderApi = {
   recentFiles: () => invoke(IPC.recentFiles),
   setRecentFiles: (files) => invoke(IPC.setRecentFiles, files),
   updatePreferences: (patch) => invoke(IPC.updatePreferences, patch),
+  assistantSettings: () => invoke(IPC.assistantSettings),
+  assistantUpdateSettings: (input) => invoke(IPC.assistantUpdateSettings, input),
+  assistantDefaultModel: (model) => invoke(IPC.assistantDefaultModel, model),
+  assistantStatus: () => invoke(IPC.assistantStatus),
+  assistantModels: () => invoke(IPC.assistantModels),
+  assistantRestart: () => invoke(IPC.assistantRestart),
+  assistantListSessions: () => invoke(IPC.assistantListSessions),
+  assistantCreateSession: (model) => invoke(IPC.assistantCreateSession, model),
+  assistantGetSession: (sessionID) => invoke(IPC.assistantGetSession, sessionID),
+  assistantDeleteSession: (sessionID) => invoke(IPC.assistantDeleteSession, sessionID),
+  assistantPrompt: (sessionID, text) => invoke(IPC.assistantPrompt, sessionID, text),
+  assistantInterrupt: (sessionID) => invoke(IPC.assistantInterrupt, sessionID),
+  assistantSwitchModel: (sessionID, model) =>
+    invoke(IPC.assistantSwitchModel, sessionID, model),
+  assistantRevert: (sessionID, messageID) =>
+    invoke(IPC.assistantRevert, sessionID, messageID),
+  assistantPermissionReply: (sessionID, requestID, decision) =>
+    invoke(IPC.assistantPermissionReply, sessionID, requestID, decision),
   gitStatus: () => invoke(IPC.gitStatus),
   gitLog: (limit) => invoke(IPC.gitLog, limit),
   gitBranches: () => invoke(IPC.gitBranches),
@@ -95,6 +114,12 @@ const api: WorlderApi = {
     const handler = () => listener();
     ipcRenderer.on(IPC.eventBeforeClose, handler);
     return () => ipcRenderer.removeListener(IPC.eventBeforeClose, handler);
+  },
+  onAssistantEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: AssistantEvent) =>
+      listener(payload);
+    ipcRenderer.on(IPC.eventAssistant, handler);
+    return () => ipcRenderer.removeListener(IPC.eventAssistant, handler);
   },
   closeReady: () => {
     ipcRenderer.send(IPC.closeReady);

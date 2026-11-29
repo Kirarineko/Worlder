@@ -1,4 +1,4 @@
-import { ChevronRight, GitBranch, Search, Settings } from 'lucide-react';
+import { ChevronRight, GitBranch, Search, Settings, Sparkles } from 'lucide-react';
 import type { OpenTab, Panel } from '../state/types';
 import type { WorldInfo } from '@shared/types';
 
@@ -11,6 +11,8 @@ interface Props {
   onOpenSearch: () => void;
   onOpenGit: () => void;
   onOpenSettings: () => void;
+  assistantOpen: boolean;
+  onToggleAssistant: () => void;
 }
 
 export function TitleBar({
@@ -21,7 +23,9 @@ export function TitleBar({
   onToggleHome,
   onOpenSearch,
   onOpenGit,
-  onOpenSettings
+  onOpenSettings,
+  assistantOpen,
+  onToggleAssistant
 }: Props) {
   const fileTitle =
     activeTab?.kind === 'file'
@@ -76,6 +80,15 @@ export function TitleBar({
         )}
       </div>
       <div className="titlebar-actions no-drag">
+        <button
+          type="button"
+          className={`icon-button${assistantOpen ? ' active' : ''}`}
+          title="AI 助手"
+          disabled={!world}
+          onClick={onToggleAssistant}
+        >
+          <Sparkles size={16} />
+        </button>
         <button type="button" className="icon-button" title="搜索" onClick={onOpenSearch}>
           <Search size={16} />
         </button>
