@@ -1,4 +1,5 @@
 import type {
+  AssistantAccessMode,
   AssistantModelEntry,
   AssistantModelRef,
   AssistantProviderKind,
@@ -19,6 +20,7 @@ export interface StoredAssistantProvider {
 export interface StoredAssistantSettings {
   providers: StoredAssistantProvider[];
   defaultModel: AssistantModelRef | null;
+  accessMode: AssistantAccessMode;
 }
 
 export interface AssistantRuntimeProvider extends StoredAssistantProvider {
@@ -28,4 +30,5 @@ export interface AssistantRuntimeProvider extends StoredAssistantProvider {
 export interface AssistantRuntimeSettings {
   providers: AssistantRuntimeProvider[];
   defaultModel: AssistantModelRef | null;
+  accessMode: AssistantAccessMode;
 }

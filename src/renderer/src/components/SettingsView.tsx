@@ -471,7 +471,7 @@ export function SettingsView({
             <span>{platform}</span>
           </div>
           <p className="settings-note">
-            当前版本实现基础, 角色, 城市, 生物和历史板块, 以及 YAML 属性, 全文搜索和本地 Git. 地图板块会在后续版本加入.
+            当前版本包含基础, 角色, 城市, 生物, 历史和地图板块, 以及日历, Markdown 编辑, YAML 属性, 全文搜索, 本地 Git 和 AI 助手. 地图已支持底图, 多地图, 绘制, 地标, 区域与国界, 图层和子地图; 高级地图功能仍在继续完善.
           </p>
         </section>
 

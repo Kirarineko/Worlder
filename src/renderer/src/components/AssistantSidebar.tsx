@@ -5,15 +5,24 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FolderLock,
+  GitBranch,
   History,
   KeyRound,
   Loader2,
+  Paperclip,
+  Pencil,
+  Pin,
   Plus,
   RotateCcw,
+  Search,
   Send,
   Settings2,
+  Shield,
+  ShieldAlert,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
   X
 } from 'lucide-react';
@@ -27,12 +36,20 @@ import {
   sameAssistantModel
 } from '@shared/assistant';
 import type {
+  AssistantAttachment,
   AssistantMessage,
   AssistantModelInfo,
   AssistantPermissionRequest,
+  AssistantQuestion,
+  AssistantQuestionAnswer,
+  AssistantQuestionField,
+  AssistantSessionSummary,
+  AssistantSkill,
   AssistantToolPart
 } from '@shared/assistant';
 import { useAssistant } from '../state/useAssistant';
+import { AssistantQuestionComposer } from './AssistantQuestionComposer';
+import { AssistantToolDetails } from './AssistantToolResult';
 import { ChatMarkdown } from './ChatMarkdown';
 
 interface Props {
@@ -105,24 +122,7 @@ function ToolCard({ tool }: { tool: AssistantToolPart }) {
       </button>
       {expanded && (
         <div className="assistant-tool-body">
-          {inputText && (
-            <div className="assistant-tool-section">
-              <span>参数</span>
-              <pre>{inputText}</pre>
-            </div>
-          )}
-          {tool.output && (
-            <div className="assistant-tool-section">
-              <span>结果</span>
-              <pre>{tool.output}</pre>
-            </div>
-          )}
-          {tool.error && (
-            <div className="assistant-tool-section error">
-              <span>错误</span>
-              <pre>{tool.error}</pre>
-            </div>
-          )}
+          <AssistantToolDetails tool={tool} />
         </div>
       )}
     </div>
@@ -239,6 +239,22 @@ function MessageRow({
   );
 }
 
+function permissionActionLabel(action: string): string {
+  if (action === 'external_directory') {
+    return '外部路径';
+  }
+  if (action === 'shell') {
+    return 'shell';
+  }
+  if (action === 'read') {
+    return '读取';
+  }
+  if (action === 'edit') {
+    return '编辑';
+  }
+  return action;
+}
+
 function PermissionCard({
   request,
   onReply
@@ -246,18 +262,57 @@ function PermissionCard({
   request: AssistantPermissionRequest;
   onReply: (requestID: string, decision: 'once' | 'always' | 'reject') => void;
 }) {
+  const external = request.action === 'external_directory';
+  const shell = request.action === 'shell';
+  const extraScope =
+    external || shell
+      ? request.scope.filter((scope) => !request.resources.includes(scope))
+      : [];
   return (
     <div className="assistant-permission">
       <div className="assistant-permission-head">
-        <KeyRound size={14} />
-        <span>需要确认</span>
-        <span className="assistant-permission-action">{request.action}</span>
+        {external ? (
+          <FolderLock size={14} />
+        ) : shell ? (
+          <Terminal size={14} />
+        ) : (
+          <KeyRound size={14} />
+        )}
+        <span>
+          {external
+            ? '访问工作区外的路径'
+            : shell
+              ? '执行 shell 命令'
+              : '需要确认'}
+        </span>
+        <span className="assistant-permission-action">
+          {permissionActionLabel(request.action)}
+        </span>
       </div>
-      {request.message && <p>{request.message}</p>}
+      {external || shell ? (
+        <p>
+          {request.message ||
+            (external
+              ? '助手正在请求访问当前世界之外的路径.'
+              : '助手请求执行以下命令.')}
+        </p>
+      ) : (
+        request.message && <p>{request.message}</p>
+      )}
       {request.resources.length > 0 && (
         <div className="assistant-permission-resources">
           {request.resources.map((resource) => (
             <code key={resource}>{resource}</code>
+          ))}
+        </div>
+      )}
+      {extraScope.length > 0 && (
+        <div className="assistant-permission-scope">
+          <span>
+            {shell ? '始终允许时记住的命令范围' : '始终允许时记住的范围'}
+          </span>
+          {extraScope.map((scope) => (
+            <code key={scope}>{scope}</code>
           ))}
         </div>
       )}
@@ -266,14 +321,14 @@ function PermissionCard({
           允许一次
         </button>
         <button type="button" className="button" onClick={() => onReply(request.id, 'always')}>
-          始终允许
+          {external ? '此目录在此工作区始终允许' : '始终允许'}
         </button>
         <button
           type="button"
           className="button danger-ghost"
           onClick={() => onReply(request.id, 'reject')}
         >
-          拒绝
+          {external || shell ? '禁止' : '拒绝'}
         </button>
       </div>
     </div>
@@ -315,12 +370,17 @@ export function AssistantSidebar({
   const {
     status,
     models,
+    agents,
+    skills,
     sessions,
     activeSession,
     activeSessionId,
     selectedModel,
+    selectedAgent,
+    accessMode,
     messages,
     permissions,
+    questions,
     busy,
     loadingSession,
     error,
@@ -328,20 +388,58 @@ export function AssistantSidebar({
     selectSession,
     newSession,
     deleteSession,
+    renameSession,
+    forkSession,
+    setSessionPinned,
     send,
     stop,
     switchModel,
+    switchAgent,
+    setAccessMode,
     revertTo,
     replyPermission,
+    replyQuestion,
+    cancelQuestion,
     dismissError
   } = assistant;
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
   const [pendingRevert, setPendingRevert] = useState<string | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [pickerProvider, setPickerProvider] = useState('');
+  const [pickerModelKey, setPickerModelKey] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyMenu, setHistoryMenu] = useState<{
+    sessionID: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<AssistantSessionSummary | null>(
+    null
+  );
+  const [renameValue, setRenameValue] = useState('');
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [skillTip, setSkillTip] = useState<{
+    skill: AssistantSkill;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
+  const [pickedSkills, setPickedSkills] = useState<AssistantSkill[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [resizing, setResizing] = useState(false);
+  const activeQuestion = questions[0] ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
+  const plusRef = useRef<HTMLDivElement>(null);
+  const skillTipTimerRef = useRef<number | null>(null);
+  const historyMenuRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const widthRef = useRef(width);
   widthRef.current = width;
@@ -349,8 +447,16 @@ export function AssistantSidebar({
   useEffect(() => {
     setInput('');
     setHistoryOpen(false);
+    setHistoryQuery('');
     setDeleteArmed(null);
     setPendingRevert(null);
+    setModelPickerOpen(false);
+    setPlusOpen(false);
+    setAttachments([]);
+    setPickedSkills([]);
+    setAttachmentError(null);
+    setHistoryMenu(null);
+    setRenameTarget(null);
     stickRef.current = true;
   }, [activeSessionId]);
 
@@ -371,19 +477,367 @@ export function AssistantSidebar({
     textarea.style.height = `${Math.min(160, Math.max(44, textarea.scrollHeight))}px`;
   }, [input]);
 
+  useEffect(() => {
+    if (!modelPickerOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        modelPickerRef.current?.contains(target) ||
+        modelTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setModelPickerOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setModelPickerOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modelPickerOpen]);
+
+  useEffect(() => {
+    if (busy || status.state !== 'ready') {
+      setModelPickerOpen(false);
+      setPlusOpen(false);
+    }
+  }, [busy, status.state]);
+
+  useEffect(() => {
+    if (activeQuestion) {
+      setModelPickerOpen(false);
+      setPlusOpen(false);
+    }
+  }, [activeQuestion]);
+
+  useEffect(() => {
+    if (plusOpen) {
+      return;
+    }
+    if (skillTipTimerRef.current !== null) {
+      window.clearTimeout(skillTipTimerRef.current);
+      skillTipTimerRef.current = null;
+    }
+    setSkillQuery('');
+    setSkillTip(null);
+  }, [plusOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (skillTipTimerRef.current !== null) {
+        window.clearTimeout(skillTipTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!plusOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!plusRef.current?.contains(event.target as Node)) {
+        setPlusOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPlusOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [plusOpen]);
+
+  useEffect(() => {
+    if (!historyMenu) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!historyMenuRef.current?.contains(event.target as Node)) {
+        setHistoryMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setHistoryMenu(null);
+      }
+    };
+    const close = () => setHistoryMenu(null);
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', close);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('blur', close);
+    };
+  }, [historyMenu]);
+
   const groups = useMemo(() => modelGroups(models), [models]);
   const currentModel = models.find((model) => sameAssistantModel(model, selectedModel));
-  const canSend = Boolean(selectedModel) && !busy && status.state === 'ready';
+  const activeAgent =
+    agents.find((agent) => agent.id === selectedAgent) ?? agents[0] ?? null;
+  const activeAgentIndex = activeAgent
+    ? agents.findIndex((agent) => agent.id === activeAgent.id)
+    : -1;
+  const nextAgent =
+    agents.length > 1
+      ? agents[(activeAgentIndex + 1 + agents.length) % agents.length]
+      : null;
+  const visibleSessions = useMemo(() => {
+    const query = historyQuery.trim().toLowerCase();
+    return sessions
+      .filter(
+        (session) =>
+          !query ||
+          assistantSessionLabel(session).toLowerCase().includes(query)
+      )
+      .sort(
+        (left, right) =>
+          Number(right.pinned) - Number(left.pinned) ||
+          right.updatedAt - left.updatedAt
+      );
+  }, [sessions, historyQuery]);
+  const historyMenuSession = historyMenu
+    ? sessions.find((session) => session.id === historyMenu.sessionID) ?? null
+    : null;
+  const visibleSkills = useMemo(() => {
+    const query = skillQuery.trim().toLowerCase();
+    return skills.filter(
+      (skill) =>
+        !query ||
+        skill.name.toLowerCase().includes(query) ||
+        skill.description.toLowerCase().includes(query)
+    );
+  }, [skills, skillQuery]);
+  const currentEffort =
+    selectedModel?.variant && currentModel?.variants.includes(selectedModel.variant)
+      ? selectedModel.variant
+      : '';
+  const pickerGroup =
+    groups.find((group) => group.providerID === pickerProvider) ?? groups[0] ?? null;
+  const pickerModel =
+    pickerGroup?.models.find(
+      (model) => assistantModelKey(model) === pickerModelKey
+    ) ?? null;
+  const pickerModelSelected = Boolean(
+    pickerModel && sameAssistantModel(pickerModel, selectedModel)
+  );
+  const canSend =
+    Boolean(selectedModel) && !busy && !accessSaving && status.state === 'ready';
   const sessionTitle = assistantSessionLabel(activeSession);
+
+  const toggleModelPicker = () => {
+    setPlusOpen(false);
+    if (modelPickerOpen) {
+      setModelPickerOpen(false);
+      return;
+    }
+    if (!currentModel || models.length === 0 || busy || status.state !== 'ready') {
+      return;
+    }
+    setPickerProvider(currentModel.providerID);
+    setPickerModelKey(assistantModelKey(currentModel));
+    setModelPickerOpen(true);
+  };
+
+  const chooseProvider = (providerID: string) => {
+    setPickerProvider(providerID);
+    setPickerModelKey(
+      currentModel?.providerID === providerID
+        ? assistantModelKey(currentModel)
+        : ''
+    );
+  };
+
+  const choosePickerModel = (model: AssistantModelInfo) => {
+    setPickerProvider(model.providerID);
+    setPickerModelKey(assistantModelKey(model));
+    void switchModel({
+      providerID: model.providerID,
+      modelID: model.modelID
+    });
+  };
+
+  const choosePickerEffort = (effort: string) => {
+    if (!pickerModel) {
+      return;
+    }
+    void switchModel({
+      providerID: pickerModel.providerID,
+      modelID: pickerModel.modelID,
+      ...(effort ? { variant: effort } : {})
+    });
+  };
+
+  const togglePlusMenu = () => {
+    setModelPickerOpen(false);
+    setPlusOpen((value) => !value);
+  };
+
+  const changeAccessMode = async (mode: 'standard' | 'full') => {
+    if (accessSaving) {
+      return;
+    }
+    setAccessSaving(true);
+    try {
+      await setAccessMode(mode);
+    } finally {
+      setAccessSaving(false);
+    }
+  };
+
+  const toggleAccessMode = async () => {
+    await changeAccessMode(accessMode === 'full' ? 'standard' : 'full');
+  };
+
+  const pickAttachments = async () => {
+    setAttachmentError(null);
+    try {
+      const files = await window.worlder.assistantPickAttachments();
+      if (files.length > 0) {
+        setAttachments((current) => {
+          const seen = new Set(current.map((file) => file.uri));
+          return [
+            ...current,
+            ...files.filter((file) => !seen.has(file.uri))
+          ];
+        });
+      }
+      setPlusOpen(false);
+    } catch (nextError) {
+      setAttachmentError(
+        nextError instanceof Error ? nextError.message : String(nextError)
+      );
+    }
+  };
+
+  const toggleSkill = (skill: AssistantSkill) => {
+    setPickedSkills((current) =>
+      current.some((item) => item.id === skill.id)
+        ? current.filter((item) => item.id !== skill.id)
+        : [...current, skill]
+    );
+  };
+
+  const clearSkillTip = () => {
+    if (skillTipTimerRef.current !== null) {
+      window.clearTimeout(skillTipTimerRef.current);
+      skillTipTimerRef.current = null;
+    }
+    setSkillTip(null);
+  };
+
+  const scheduleSkillTip = (
+    element: HTMLElement,
+    skill: AssistantSkill
+  ) => {
+    clearSkillTip();
+    if (!skill.description) {
+      return;
+    }
+    skillTipTimerRef.current = window.setTimeout(() => {
+      const rect = element.getBoundingClientRect();
+      const width = 260;
+      let left = rect.left - width - 8;
+      if (left < 8) {
+        left = Math.min(window.innerWidth - width - 8, rect.right + 8);
+      }
+      const estimate = Math.min(
+        320,
+        44 + Math.ceil(skill.description.length / 30) * 16
+      );
+      setSkillTip({
+        skill,
+        left: Math.max(8, left),
+        top: Math.max(
+          8,
+          Math.min(rect.top, window.innerHeight - estimate - 8)
+        )
+      });
+    }, 650);
+  };
+
+  const cycleAgent = () => {
+    if (!nextAgent || busy || status.state !== 'ready') {
+      return;
+    }
+    void switchAgent(nextAgent.id);
+  };
+
+  const openHistoryMenu = (
+    event: React.MouseEvent,
+    session: AssistantSessionSummary
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setHistoryMenu({
+      sessionID: session.id,
+      x: Math.min(event.clientX, window.innerWidth - 180),
+      y: Math.min(event.clientY, window.innerHeight - 150)
+    });
+  };
+
+  const togglePinned = async (session: AssistantSessionSummary) => {
+    setHistoryMenu(null);
+    await setSessionPinned(session.id, !session.pinned);
+  };
+
+  const branchSession = async (session: AssistantSessionSummary) => {
+    setHistoryMenu(null);
+    setHistoryOpen(false);
+    await forkSession(session.id);
+  };
+
+  const beginRename = (session: AssistantSessionSummary) => {
+    setHistoryMenu(null);
+    setRenameTarget(session);
+    setRenameValue(assistantSessionLabel(session));
+  };
+
+  const submitRename = async () => {
+    if (!renameTarget || !renameValue.trim() || renameSaving) {
+      return;
+    }
+    setRenameSaving(true);
+    const ok = await renameSession(renameTarget.id, renameValue.trim());
+    setRenameSaving(false);
+    if (ok) {
+      setRenameTarget(null);
+    }
+  };
 
   const handleSend = async () => {
     const value = input.trim();
-    if (!value || !canSend) {
+    if (
+      (!value && attachments.length === 0 && pickedSkills.length === 0) ||
+      !canSend
+    ) {
       return;
     }
-    const ok = await send(value);
+    const ok = await send(
+      value,
+      attachments,
+      pickedSkills.map((skill) => skill.id)
+    );
     if (ok) {
       setInput('');
+      setAttachments([]);
+      setPickedSkills([]);
       stickRef.current = true;
     }
   };
@@ -459,7 +913,10 @@ export function AssistantSidebar({
             type="button"
             className="icon-button"
             title="新对话"
-            onClick={() => void newSession()}
+            onClick={() => {
+              setModelPickerOpen(false);
+              void newSession();
+            }}
             disabled={!selectedModel}
           >
             <Plus size={15} />
@@ -469,6 +926,12 @@ export function AssistantSidebar({
             className={`icon-button${historyOpen ? ' active' : ''}`}
             title="会话历史"
             onClick={() => {
+              setModelPickerOpen(false);
+              setPlusOpen(false);
+              if (historyOpen) {
+                setHistoryQuery('');
+                setHistoryMenu(null);
+              }
               setHistoryOpen((value) => !value);
               setDeleteArmed(null);
             }}
@@ -479,7 +942,11 @@ export function AssistantSidebar({
             type="button"
             className="icon-button"
             title="助手设置"
-            onClick={onOpenSettings}
+            onClick={() => {
+              setModelPickerOpen(false);
+              setPlusOpen(false);
+              onOpenSettings();
+            }}
           >
             <Settings2 size={15} />
           </button>
@@ -495,12 +962,32 @@ export function AssistantSidebar({
             className="assistant-popover-scrim"
             onPointerDown={() => {
               setHistoryOpen(false);
+              setHistoryQuery('');
+              setHistoryMenu(null);
               setDeleteArmed(null);
             }}
           />
           <div className="assistant-history" role="dialog" aria-label="会话历史">
             <div className="assistant-history-head">
               <span>会话历史</span>
+              <div className="assistant-history-search">
+                <Search size={12} />
+                <input
+                  value={historyQuery}
+                  placeholder="搜索会话"
+                  onChange={(event) => setHistoryQuery(event.target.value)}
+                />
+                {historyQuery && (
+                  <button
+                    type="button"
+                    className="assistant-history-search-clear"
+                    title="清除搜索"
+                    onClick={() => setHistoryQuery('')}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 className="text-button"
@@ -518,12 +1005,16 @@ export function AssistantSidebar({
               {sessions.length === 0 && (
                 <div className="assistant-history-empty">还没有会话</div>
               )}
-              {sessions.map((session) => (
+              {sessions.length > 0 && visibleSessions.length === 0 && (
+                <div className="assistant-history-empty">没有匹配的会话</div>
+              )}
+              {visibleSessions.map((session) => (
                 <div
                   key={session.id}
                   className={`assistant-history-row${
                     session.id === activeSessionId ? ' active' : ''
                   }`}
+                  onContextMenu={(event) => openHistoryMenu(event, session)}
                 >
                   <button
                     type="button"
@@ -535,6 +1026,9 @@ export function AssistantSidebar({
                     }}
                   >
                     <span className="assistant-history-title">
+                      {session.pinned && (
+                        <Pin size={10} className="assistant-history-pin" />
+                      )}
                       {assistantSessionLabel(session)}
                       {session.busy && <span className="assistant-busy-dot" />}
                     </span>
@@ -577,7 +1071,107 @@ export function AssistantSidebar({
               ))}
             </div>
           </div>
+          {historyMenuSession && historyMenu && (
+            <div
+              ref={historyMenuRef}
+              className="assistant-history-context"
+              role="menu"
+              style={{
+                left: historyMenu.x,
+                top: historyMenu.y
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void togglePinned(historyMenuSession)}
+              >
+                <Pin size={13} />
+                {historyMenuSession.pinned ? '取消置顶' : '置顶'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void branchSession(historyMenuSession)}
+              >
+                <GitBranch size={13} />
+                分支
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => beginRename(historyMenuSession)}
+              >
+                <Pencil size={13} />
+                重命名
+              </button>
+            </div>
+          )}
         </>
+      )}
+
+      {renameTarget && (
+        <div
+          className="modal-overlay"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setRenameTarget(null);
+            }
+          }}
+        >
+          <div
+            className="modal assistant-rename-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="assistant-rename-title"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setRenameTarget(null);
+              }
+            }}
+          >
+            <h2 id="assistant-rename-title" className="modal-title">
+              重命名会话
+            </h2>
+            <p className="modal-description">输入新的会话标题.</p>
+            <input
+              className="input"
+              autoFocus
+              value={renameValue}
+              maxLength={120}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitRename();
+                }
+              }}
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={renameSaving}
+                onClick={() => setRenameTarget(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={!renameValue.trim() || renameSaving}
+                onClick={() => void submitRename()}
+              >
+                {renameSaving ? (
+                  <Loader2 size={12} className="spin" />
+                ) : (
+                  <Check size={12} />
+                )}
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {models.length === 0 && status.state !== 'starting' && (
@@ -679,7 +1273,29 @@ export function AssistantSidebar({
             </button>
           </div>
         )}
-        <div className="assistant-composer">
+        {accessMode === 'full' && (
+          <div className="assistant-access-banner">
+            <ShieldAlert size={12} />
+            <span>完全访问模式已开启, 危险 shell 命令仍会被拦截.</span>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy || accessSaving}
+              onClick={() => void changeAccessMode('standard')}
+            >
+              切回标准
+            </button>
+          </div>
+        )}
+        {activeQuestion ? (
+          <AssistantQuestionComposer
+            key={activeQuestion.id}
+            question={activeQuestion}
+            onSubmit={(answer) => replyQuestion(activeQuestion.id, answer)}
+            onCancel={() => cancelQuestion(activeQuestion.id)}
+          />
+        ) : (
+          <div className="assistant-composer">
           <textarea
             ref={textareaRef}
             className="assistant-input"
@@ -702,46 +1318,84 @@ export function AssistantSidebar({
               }
             }}
           />
-          <div className="assistant-composer-footer">
-            <label className="assistant-model-picker">
-              <ChevronDown size={12} />
-              <select
-                className="assistant-model-select"
-                aria-label="选择模型"
-                value={assistantModelKey(selectedModel)}
-                disabled={models.length === 0 || busy || status.state !== 'ready'}
-                title={
-                  currentModel
-                    ? `${currentModel.providerName} / ${currentModel.name}`
-                    : '选择模型'
-                }
-                onChange={(event) => {
-                  const model = models.find(
-                    (item) => assistantModelKey(item) === event.target.value
-                  );
-                  if (model) {
-                    void switchModel({
-                      providerID: model.providerID,
-                      modelID: model.modelID
-                    });
-                  }
-                }}
+          {(attachments.length > 0 || pickedSkills.length > 0) && (
+            <div className="assistant-composer-attachments">
+              {attachments.map((file) => (
+                <span className="assistant-attachment-chip" key={file.uri}>
+                  <Paperclip size={11} />
+                  <span title={file.name}>{file.name}</span>
+                  <button
+                    type="button"
+                    title="移除附件"
+                    onClick={() =>
+                      setAttachments((current) =>
+                        current.filter((item) => item.uri !== file.uri)
+                      )
+                    }
+                  >
+                    <X size={10} />
+                  </button>
+                </span>
+              ))}
+              {pickedSkills.map((skill) => (
+                <span
+                  className="assistant-attachment-chip skill"
+                  key={skill.id}
+                >
+                  <Sparkles size={11} />
+                  <span title={skill.description}>{skill.name}</span>
+                  <button
+                    type="button"
+                    title="移除 Skill"
+                    onClick={() =>
+                      setPickedSkills((current) =>
+                        current.filter((item) => item.id !== skill.id)
+                      )
+                    }
+                  >
+                    <X size={10} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {attachmentError && (
+            <div className="assistant-composer-error">
+              <AlertCircle size={12} />
+              <span>{attachmentError}</span>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setAttachmentError(null)}
               >
-                {models.length === 0 && <option value="">没有可用模型</option>}
-                {groups.map((group) => (
-                  <optgroup key={group.providerID} label={group.providerName}>
-                    {group.models.map((model) => (
-                      <option
-                        key={assistantModelKey(model)}
-                        value={assistantModelKey(model)}
-                      >
-                        {model.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
+                关闭
+              </button>
+            </div>
+          )}
+          <div className="assistant-composer-footer">
+            <button
+              ref={modelTriggerRef}
+              type="button"
+              className={`assistant-model-trigger${modelPickerOpen ? ' open' : ''}`}
+              aria-label="选择模型"
+              aria-expanded={modelPickerOpen}
+              disabled={models.length === 0 || busy || status.state !== 'ready'}
+              title={
+                currentModel
+                  ? `${currentModel.providerName} / ${currentModel.name}${
+                      currentEffort ? ` / ${currentEffort}` : ''
+                    }`
+                  : '选择模型'
+              }
+              onClick={toggleModelPicker}
+            >
+              <span className="assistant-model-trigger-name">
+                {currentModel?.name ?? '没有可用模型'}
+              </span>
+              {currentEffort && (
+                <span className="assistant-model-trigger-effort">{currentEffort}</span>
+              )}
+            </button>
             {busy ? (
               <button
                 type="button"
@@ -757,14 +1411,248 @@ export function AssistantSidebar({
                 type="button"
                 className="assistant-send"
                 title="发送"
-                disabled={!input.trim() || !canSend}
+                disabled={
+                  (!input.trim() &&
+                    attachments.length === 0 &&
+                    pickedSkills.length === 0) ||
+                  !canSend
+                }
                 onClick={() => void handleSend()}
               >
                 <Send size={14} />
               </button>
             )}
+            <div className="assistant-plus-wrap" ref={plusRef}>
+              <button
+                type="button"
+                className={`assistant-composer-action${plusOpen ? ' active' : ''}`}
+                title="添加文件或 Skill"
+                aria-expanded={plusOpen}
+                onClick={togglePlusMenu}
+              >
+                <Plus size={15} />
+              </button>
+              {plusOpen && (
+                <div
+                  className="assistant-plus-menu"
+                  role="menu"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="assistant-plus-action"
+                    onClick={() => void pickAttachments()}
+                  >
+                    <Paperclip size={13} />
+                    添加文件或图片
+                  </button>
+                  <div className="assistant-plus-divider" />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={accessMode === 'full'}
+                    className={`assistant-plus-access${
+                      accessMode === 'full' ? ' on' : ''
+                    }`}
+                    disabled={busy || status.state !== 'ready' || accessSaving}
+                    onClick={() => void toggleAccessMode()}
+                  >
+                    {accessMode === 'full' ? (
+                      <ShieldAlert size={13} />
+                    ) : (
+                      <Shield size={13} />
+                    )}
+                    <span className="assistant-plus-access-text">
+                      <span>完全访问模式</span>
+                      <span>
+                        {accessMode === 'full'
+                          ? '常规操作不再询问, 危险命令仍会拦截'
+                          : '执行 shell 命令前会询问'}
+                      </span>
+                    </span>
+                    <span className="assistant-plus-switch">
+                      <span />
+                    </span>
+                  </button>
+                  <div className="assistant-plus-divider" />
+                  <div className="assistant-plus-label">Skills</div>
+                  <div className="assistant-plus-search">
+                    <Search size={11} />
+                    <input
+                      value={skillQuery}
+                      placeholder="搜索 Skill"
+                      onChange={(event) => setSkillQuery(event.target.value)}
+                    />
+                  </div>
+                  <div
+                    className="assistant-plus-skills"
+                    onScroll={clearSkillTip}
+                  >
+                    {skills.length === 0 ? (
+                      <div className="assistant-plus-empty">没有可用 Skill</div>
+                    ) : visibleSkills.length === 0 ? (
+                      <div className="assistant-plus-empty">没有匹配的 Skill</div>
+                    ) : (
+                      visibleSkills.map((skill) => {
+                        const selected = pickedSkills.some(
+                          (item) => item.id === skill.id
+                        );
+                        return (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={selected}
+                            key={skill.id}
+                            className={`assistant-plus-skill${
+                              selected ? ' selected' : ''
+                            }`}
+                            onClick={() => toggleSkill(skill)}
+                            onMouseEnter={(event) =>
+                              scheduleSkillTip(event.currentTarget, skill)
+                            }
+                            onMouseLeave={clearSkillTip}
+                          >
+                            <span className="assistant-plus-skill-check">
+                              {selected && <Check size={11} />}
+                            </span>
+                            <span className="assistant-plus-skill-name">
+                              {skill.name}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  {skillTip && (
+                    <div
+                      className="assistant-skill-tip"
+                      style={{
+                        left: skillTip.left,
+                        top: skillTip.top
+                      }}
+                    >
+                      <span>{skillTip.skill.name}</span>
+                      <p>{skillTip.skill.description}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {agents.length > 0 && activeAgent && (
+              <button
+                type="button"
+                className="assistant-mode-button"
+                title={
+                  nextAgent
+                    ? `切换到 ${nextAgent.name}`
+                    : activeAgent.description || activeAgent.name
+                }
+                disabled={!nextAgent || busy || status.state !== 'ready'}
+                onClick={cycleAgent}
+              >
+                {activeAgent.name}
+              </button>
+            )}
           </div>
-        </div>
+        {modelPickerOpen && (
+          <div
+            ref={modelPickerRef}
+            className="assistant-model-popover"
+            role="dialog"
+            aria-label="选择模型和思考强度"
+          >
+            <div className="assistant-model-popover-panes">
+              <div className="assistant-model-providers" role="listbox" aria-label="提供商">
+                {groups.map((group) => (
+                  <button
+                    key={group.providerID}
+                    type="button"
+                    role="option"
+                    aria-selected={pickerGroup?.providerID === group.providerID}
+                    className={`assistant-model-provider${
+                      pickerGroup?.providerID === group.providerID ? ' active' : ''
+                    }`}
+                    onClick={() => chooseProvider(group.providerID)}
+                  >
+                    <span>{group.providerName}</span>
+                    <span className="assistant-model-provider-count">
+                      {group.models.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="assistant-model-list" role="listbox" aria-label="模型">
+                {!pickerGroup && (
+                  <div className="assistant-model-list-empty">没有可用模型</div>
+                )}
+                {pickerGroup?.models.map((model) => {
+                  const active = sameAssistantModel(model, selectedModel);
+                  return (
+                    <button
+                      key={assistantModelKey(model)}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`assistant-model-option${active ? ' active' : ''}`}
+                      onClick={() => choosePickerModel(model)}
+                    >
+                      <span className="assistant-model-option-name">{model.name}</span>
+                      <span className="assistant-model-option-meta">
+                        {model.name !== model.modelID && (
+                          <span className="assistant-model-option-id">{model.modelID}</span>
+                        )}
+                        {model.variants.length > 0 && (
+                          <span className="assistant-model-option-efforts">
+                            {model.variants.length} 档
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {pickerModel && (
+              <div className="assistant-model-effort-row">
+                <span className="assistant-model-effort-title">思考强度</span>
+                {pickerModel.variants.length === 0 ? (
+                  <span className="assistant-model-effort-empty">
+                    未设置, 可在助手设置里添加
+                  </span>
+                ) : (
+                  <div className="assistant-model-effort-options">
+                    <button
+                      type="button"
+                      className={`assistant-effort-chip${
+                        pickerModelSelected && !selectedModel?.variant ? ' active' : ''
+                      }`}
+                      onClick={() => choosePickerEffort('')}
+                    >
+                      默认
+                    </button>
+                    {pickerModel.variants.map((variant) => (
+                      <button
+                        key={variant}
+                        type="button"
+                        className={`assistant-effort-chip${
+                          pickerModelSelected && selectedModel?.variant === variant
+                            ? ' active'
+                            : ''
+                        }`}
+                        onClick={() => choosePickerEffort(variant)}
+                      >
+                        {variant}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+          </div>
+        )}
       </div>
     </aside>
   );

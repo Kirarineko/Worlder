@@ -1,8 +1,8 @@
 # ADR-0002: AI 辅助创作的集成方式 (OpenCode SDK)
 
-- **状态**: 方向已确认 (OpenCode V2 SDK 为唯一 AI 运行时, 不分叉, 不提供 MCP; 项目插件需显式信任, `AGENTS.md` 默认加载); 详细方案待定, 尚未开工
+- **状态**: 方向已确认; 基础助手已实现, 世界专用能力和文件级回滚待做; 权限模型在 2026-11-30 更新
 - **日期**: 2026-11-15
-- **更新**: 2026-11-29
+- **更新**: 2026-11-30
 - **相关**: [ADR-0001 技术栈基线](0001-tech-stack.md), [内置助手设计](../design/assistant.md), [AGENTS.md](../../AGENTS.md)
 
 ## 决策更新 (2026-11-22)
@@ -28,6 +28,25 @@ World Operations 的职责收窄:
 2. World Operations 只保留世界观检索, 地图检索和地图编辑.
 3. 地图编辑仍生成提案, 用户接受后由主进程落盘.
 4. 文档写入作为普通工具调用直接执行, 依赖 OpenCode 权限规则和 snapshot, 不走领域提案.
+
+## 决策更新 (2026-11-30)
+
+权限模型在原 OpenCode 默认体系上增加一层可关闭的产品策略. 本更新取代 2026-11-22 决策第 4 条中 "不另建..." 的表述, 以及后文 "不自定义 shell 扫描器, 不限制目录访问" 的表述.
+
+1. 标准模式:
+   - 文件工具访问世界目录外的路径时询问.
+   - shell 命令执行前询问, 不区分读写删除, 因为 shell 语法可以隐藏写入.
+   - Git 和 gh 命令, `.git` 路径继续直接拒绝.
+2. 审批选项:
+   - 允许一次.
+   - 在当前工作区始终允许该范围.
+   - 禁止, 原因返回模型.
+3. 完全访问模式:
+   - 跳过常规询问, 包括工作区外路径, `.env` 读取和非危险 shell 命令.
+   - 危险 shell 命令始终拦截, 例如 `rm`, `del`, `rmdir`, `erase`, `Remove-Item`, `format`, `diskpart`, `dd`, `shutdown`, `rimraf`.
+4. 权限决定通过隐藏的 synthetic 消息告知模型, 包括允许一次, 始终允许和拒绝.
+5. 该策略通过 OpenCode permission hook 执行, 仍属于同一条权限管线, 不是独立沙箱. 脚本内部的操作无法可靠识别.
+6. Git 仍是唯一硬限制; shell 拦截和外部路径确认是产品层的启发式防护, 不是硬边界.
 
 ### 被取代的旧决策
 
@@ -111,9 +130,9 @@ AI 可以使用:
 - subagent, skill, command.
 - World Operations 检索和地图编辑工具.
 
-不另建沙箱, 不自定义 shell 扫描器, 不限制目录访问. 权限行为以 OpenCode 配置为准.
+不另建沙箱. Worlder 在 OpenCode 权限管线之上增加标准模式和完全访问模式, 以及危险命令拦截. 标准模式会询问工作区外路径和 shell 命令; 完全访问模式跳过常规询问, 但危险命令仍被拦截.
 
-这意味着 AI 的权限等于当前系统用户. 这是明确接受的信任模型.
+权限行为仍由 OpenCode 执行. 这不是沙箱, AI 的权限仍等于当前系统用户. 这是明确接受的信任模型.
 
 ### 3. Git 是唯一硬边界
 
@@ -125,9 +144,13 @@ AI 工具不能:
 
 Git 提交, checkpoint 和回滚只在主进程执行.
 
+当前实现: Git/gh 和 `.git` 路径拦截已生效; 会话 checkpoint 和 OpenCode snapshot 未实现, 当前 `snapshots: false`, 回滚只处理对话.
+
 OpenCode 的 snapshot 使用自己的内部 Git 对象库, 不创建世界仓库的提交, 不移动分支, 不修改索引. 它和 Worlder 的 Git checkpoint 是两套机制.
 
 ### 4. World Operations 是领域工具层
+
+当前状态: 未实现.
 
 World Operations 仍然需要, 但它是 OpenCode 的定制工具, 不是对外协议.
 
@@ -145,6 +168,8 @@ World Operations 仍然需要, 但它是 OpenCode 的定制工具, 不是对外�
 - 用一份 schema 定义参数和返回值, 通过 `ctx.tool.transform` 注册. World Operations 自己的路径校验, 世界边界和审计日志在服务层统一实现.
 
 ### 5. 系统提示词可以完全替换
+
+当前状态: 未实现, 仍使用 OpenCode 默认 prompt.
 
 有两种层级:
 
@@ -210,15 +235,16 @@ ctx.session.hook("context", (event) => {
 
 ## 安全模型
 
-采用 OpenCode 默认权限体系:
+采用 OpenCode 权限管线, 加一层 Worlder 产品策略:
 
-- 默认允许工具操作, `.env` 等敏感文件按 OpenCode 默认规则询问.
-- 保留 shell, 文件编辑, 网络, subagent.
-- 网络和 web search 默认开启, 走 OpenCode 权限规则.
-- 不添加自定义审批模式或目录白名单.
-- 设置界面可以查看和调整权限规则, 但底层由 OpenCode 执行.
-- `AGENTS.md` 默认加载. 项目插件默认不加载, 用户明确信任后才启用.
-- 插件信任按世界和插件指纹记录, 插件变化后重新确认.
+- 标准模式: 工作区外路径询问; shell 命令执行前询问; `.env` 等敏感文件按 OpenCode 默认规则询问.
+- 完全访问模式: 跳过常规询问, 危险 shell 命令仍被拦截.
+- 审批选项: 允许一次, 在当前工作区始终允许该范围, 禁止.
+- 权限决定通过隐藏消息告知模型.
+- 保留 shell, 文件编辑, 网络, subagent; 网络和 web search 默认开启.
+- 该层由 OpenCode permission hook 执行, 不绕过 OpenCode, 不是独立沙箱.
+- 设置界面目前只能切换访问模式; 规则编辑, 审计日志和撤销入口未实现.
+- `AGENTS.md` 默认加载. 项目插件默认不加载; 信任流程尚未实现, 当前不加载任意项目插件.
 
 Git 规则:
 
@@ -268,12 +294,12 @@ Git 规则:
 
 采用 **OpenCode SDK 单一运行时**, 按以下顺序落地:
 
-1. **SDK 与进程**: Electron utility process 启动 `@opencode/sdk`, 固定 2.3.2, 确认无 HTTP 监听, 打包原生模块.
-2. **配置与权限**: provider, model, key, OpenCode 配置, 默认权限, Git deny 规则, 插件信任流程.
-3. **系统提示词**: `worlder` agent, context hook, compaction/generate/title 覆盖, 多 provider 回归.
-4. **右侧栏**: session, 流式事件, 工具卡片, 审批, diff, subagent, checkpoint.
-5. **定制工具**: World Operations 文档检索, 地图检索与编辑, 时间线和一致性检查.
-6. **场景打磨**: 续写, 生成条目, 一致性检查, 地图区域描述.
+1. **SDK 与进程**: Electron utility process 启动 `@opencode/sdk`, 固定 2.3.2, 确认无 HTTP 监听, 打包原生模块. (已实现)
+2. **配置与权限**: provider, model, key, OpenCode 配置, 默认权限, Git deny 规则, 插件信任流程. (基础已实现; 规则编辑和插件信任未实现)
+3. **系统提示词**: `worlder` agent, context hook, compaction/generate/title 覆盖, 多 provider 回归. (未实现)
+4. **右侧栏**: session, 流式事件, 工具卡片, 审批, diff, subagent, checkpoint. (基础已实现; subagent 专门 UI 和 checkpoint 未完成)
+5. **定制工具**: World Operations 文档检索, 地图检索与编辑, 时间线和一致性检查. (未实现)
+6. **场景打磨**: 续写, 生成条目, 一致性检查, 地图区域描述. (未开始)
 
 AI 第一版包含第 1 到第 5 项, 第 6 项持续迭代. "第一版" 指能力范围, 可以拆成多个实现里程碑.
 

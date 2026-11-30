@@ -1,7 +1,16 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
+import { basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { IPC } from '../shared/ipc';
+import {
+  isAssistantAccessMode,
+  isAssistantProviderProtocol
+} from '../shared/assistant';
 import type {
+  AssistantAttachment,
+  AssistantModelFetchInput,
   AssistantModelRef,
+  AssistantQuestionAnswer,
   AssistantSettingsUpdate
 } from '../shared/assistant';
 import type {
@@ -104,9 +113,36 @@ function optionalModelRef(value: unknown, field: string): AssistantModelRef | nu
     return null;
   }
   const raw = requireObject(value, field);
+  const variant =
+    typeof raw.variant === 'string' ? raw.variant.trim().slice(0, 40) : '';
+  if (variant.includes('#')) {
+    throw new AppError('INVALID_ARGUMENT', `${field}.variant 不能包含 #`);
+  }
   return {
     providerID: requireString(raw.providerID, `${field}.providerID`),
-    modelID: requireString(raw.modelID, `${field}.modelID`)
+    modelID: requireString(raw.modelID, `${field}.modelID`),
+    ...(variant ? { variant } : {})
+  };
+}
+
+function modelFetchInput(value: unknown): AssistantModelFetchInput {
+  const raw = requireObject(value, 'input');
+  if (!isAssistantProviderProtocol(raw.protocol)) {
+    throw new AppError('INVALID_ARGUMENT', '协议无效');
+  }
+  const providerId =
+    typeof raw.providerId === 'string' ? raw.providerId.trim() : '';
+  const apiKey =
+    typeof raw.apiKey === 'string'
+      ? raw.apiKey
+      : raw.apiKey === null
+        ? null
+        : undefined;
+  return {
+    protocol: raw.protocol,
+    baseUrl: requireString(raw.baseUrl, 'input.baseUrl').slice(0, 400),
+    ...(providerId ? { providerId } : {}),
+    ...(apiKey !== undefined ? { apiKey } : {})
   };
 }
 
@@ -116,6 +152,53 @@ function requireModelRef(value: unknown, field: string): AssistantModelRef {
     throw new AppError('INVALID_ARGUMENT', `${field} 不能为空`);
   }
   return model;
+}
+
+function questionAnswer(value: unknown): AssistantQuestionAnswer {
+  const raw = requireObject(value, 'answer');
+  const answer: AssistantQuestionAnswer = {};
+  for (const [key, item] of Object.entries(raw)) {
+    const field = key.trim().slice(0, 80);
+    if (!field) {
+      continue;
+    }
+    if (typeof item === 'string') {
+      answer[field] = item.slice(0, 10000);
+      continue;
+    }
+    if (Array.isArray(item) && item.every((entry) => typeof entry === 'string')) {
+      answer[field] = item.slice(0, 50).map((entry) => entry.slice(0, 10000));
+      continue;
+    }
+    throw new AppError('INVALID_ARGUMENT', 'answer 必须是字符串或字符串数组');
+  }
+  return answer;
+}
+
+function promptAttachments(value: unknown): AssistantAttachment[] {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new AppError('INVALID_ARGUMENT', 'files 必须是数组');
+  }
+  return value.slice(0, 20).map((item) => {
+    const raw = requireObject(item, 'files[]');
+    return {
+      uri: requireString(raw.uri, 'files[].uri').slice(0, 4000),
+      name: requireString(raw.name, 'files[].name').slice(0, 300)
+    };
+  });
+}
+
+function promptSkills(value: unknown): string[] {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  return requireStringArray(value, 'skills')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 20);
 }
 
 function focusWindow(): BrowserWindow | null {
@@ -547,12 +630,40 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
     assistant.setDefaultModel(optionalModelRef(model, 'model'))
   );
 
+  register(IPC.assistantAccessMode, (mode) => {
+    if (!isAssistantAccessMode(mode)) {
+      throw new Error('访问模式无效');
+    }
+    return assistant.setAccessMode(mode);
+  });
+
   register(IPC.assistantStatus, () => assistant.getStatus());
   register(IPC.assistantModels, () => assistant.refreshModels());
+  register(IPC.assistantFetchModels, (input) =>
+    assistant.fetchRemoteModels(modelFetchInput(input))
+  );
+  register(IPC.assistantAgents, () => assistant.listAgents());
+  register(IPC.assistantSkills, () => assistant.listSkills());
+  register(IPC.assistantPickAttachments, async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择要发送的文件或图片',
+      properties: ['openFile', 'multiSelections']
+    });
+    if (result.canceled) {
+      return [];
+    }
+    return result.filePaths.slice(0, 20).map((filePath) => ({
+      uri: pathToFileURL(filePath).href,
+      name: basename(filePath)
+    }));
+  });
   register(IPC.assistantRestart, () => assistant.restart());
   register(IPC.assistantListSessions, () => assistant.listSessions());
-  register(IPC.assistantCreateSession, (model) =>
-    assistant.createSession(optionalModelRef(model, 'model'))
+  register(IPC.assistantCreateSession, (model, agent) =>
+    assistant.createSession(
+      optionalModelRef(model, 'model'),
+      typeof agent === 'string' && agent.trim() ? agent.trim() : null
+    )
   );
   register(IPC.assistantGetSession, (sessionID) =>
     assistant.getSession(requireString(sessionID, 'sessionID'))
@@ -560,10 +671,33 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
   register(IPC.assistantDeleteSession, (sessionID) =>
     assistant.deleteSession(requireString(sessionID, 'sessionID'))
   );
-  register(IPC.assistantPrompt, (sessionID, text) =>
+  register(IPC.assistantRenameSession, (sessionID, title) =>
+    assistant.renameSession(
+      requireString(sessionID, 'sessionID'),
+      requireString(title, 'title')
+    )
+  );
+  register(IPC.assistantForkSession, (sessionID) =>
+    assistant.forkSession(requireString(sessionID, 'sessionID'))
+  );
+  register(IPC.assistantPinSession, (sessionID, pinned) =>
+    assistant.setSessionPinned(
+      requireString(sessionID, 'sessionID'),
+      Boolean(pinned)
+    )
+  );
+  register(IPC.assistantSwitchAgent, (sessionID, agent) =>
+    assistant.switchAgent(
+      requireString(sessionID, 'sessionID'),
+      requireString(agent, 'agent')
+    )
+  );
+  register(IPC.assistantPrompt, (sessionID, text, files, skills) =>
     assistant.prompt(
       requireString(sessionID, 'sessionID'),
-      requireString(text, 'text')
+      requireString(text, 'text'),
+      promptAttachments(files),
+      promptSkills(skills)
     )
   );
   register(IPC.assistantInterrupt, (sessionID) =>
@@ -592,6 +726,19 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
       value
     );
   });
+  register(IPC.assistantQuestionReply, (sessionID, questionID, answer) =>
+    assistant.replyQuestion(
+      requireString(sessionID, 'sessionID'),
+      requireString(questionID, 'questionID'),
+      questionAnswer(answer)
+    )
+  );
+  register(IPC.assistantQuestionCancel, (sessionID, questionID) =>
+    assistant.cancelQuestion(
+      requireString(sessionID, 'sessionID'),
+      requireString(questionID, 'questionID')
+    )
+  );
 
   register(IPC.gitStatus, () => workspace.git.status());
   register(IPC.gitLog, async (limit) =>

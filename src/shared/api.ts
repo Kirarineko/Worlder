@@ -1,11 +1,18 @@
 import type {
+  AssistantAccessMode,
+  AssistantAgent,
+  AssistantAttachment,
   AssistantEvent,
+  AssistantModelFetchInput,
   AssistantModelRef,
+  AssistantQuestionAnswer,
+  AssistantRemoteModel,
   AssistantRuntimeStatus,
   AssistantSessionSnapshot,
   AssistantSessionSummary,
   AssistantSettingsUpdate,
-  AssistantSettingsView
+  AssistantSettingsView,
+  AssistantSkill
 } from './assistant';
 import type {
   Bootstrap,
@@ -94,14 +101,34 @@ export interface WorlderApi {
   assistantSettings(): Promise<AssistantSettingsView>;
   assistantUpdateSettings(input: AssistantSettingsUpdate): Promise<AssistantSettingsView>;
   assistantDefaultModel(model: AssistantModelRef | null): Promise<AssistantSettingsView>;
+  assistantSetAccessMode(mode: AssistantAccessMode): Promise<AssistantSettingsView>;
   assistantStatus(): Promise<AssistantRuntimeStatus>;
   assistantModels(): Promise<void>;
+  assistantFetchModels(input: AssistantModelFetchInput): Promise<AssistantRemoteModel[]>;
+  assistantAgents(): Promise<AssistantAgent[]>;
+  assistantSkills(): Promise<AssistantSkill[]>;
+  assistantPickAttachments(): Promise<AssistantAttachment[]>;
   assistantRestart(): Promise<AssistantRuntimeStatus>;
   assistantListSessions(): Promise<AssistantSessionSummary[]>;
-  assistantCreateSession(model: AssistantModelRef | null): Promise<AssistantSessionSummary>;
+  assistantCreateSession(
+    model: AssistantModelRef | null,
+    agent?: string | null
+  ): Promise<AssistantSessionSummary>;
   assistantGetSession(sessionID: string): Promise<AssistantSessionSnapshot>;
   assistantDeleteSession(sessionID: string): Promise<void>;
-  assistantPrompt(sessionID: string, text: string): Promise<void>;
+  assistantRenameSession(
+    sessionID: string,
+    title: string
+  ): Promise<AssistantSessionSummary>;
+  assistantForkSession(sessionID: string): Promise<AssistantSessionSummary>;
+  assistantPinSession(sessionID: string, pinned: boolean): Promise<void>;
+  assistantSwitchAgent(sessionID: string, agent: string): Promise<void>;
+  assistantPrompt(
+    sessionID: string,
+    text: string,
+    files?: AssistantAttachment[],
+    skills?: string[]
+  ): Promise<void>;
   assistantInterrupt(sessionID: string): Promise<void>;
   assistantSwitchModel(sessionID: string, model: AssistantModelRef): Promise<void>;
   assistantRevert(sessionID: string, messageID: string): Promise<void>;
@@ -110,6 +137,12 @@ export interface WorlderApi {
     requestID: string,
     decision: 'once' | 'always' | 'reject'
   ): Promise<void>;
+  assistantQuestionReply(
+    sessionID: string,
+    questionID: string,
+    answer: AssistantQuestionAnswer
+  ): Promise<void>;
+  assistantQuestionCancel(sessionID: string, questionID: string): Promise<void>;
   gitStatus(): Promise<GitStatusData>;
   gitLog(limit?: number): Promise<GitCommit[]>;
   gitBranches(): Promise<GitBranch[]>;

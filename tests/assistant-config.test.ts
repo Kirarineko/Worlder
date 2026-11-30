@@ -5,6 +5,7 @@ import type { AssistantRuntimeSettings } from '../src/main/assistant/types';
 
 function runtimeSettings(): AssistantRuntimeSettings {
   return {
+    accessMode: 'standard',
     providers: [
       {
         id: 'deepseek',
@@ -13,8 +14,12 @@ function runtimeSettings(): AssistantRuntimeSettings {
         name: 'DeepSeek',
         baseUrl: 'https://api.deepseek.com/v1',
         models: [
-          { id: 'deepseek-chat', enabled: true },
-          { id: 'deepseek-reasoner', enabled: false }
+          {
+            id: 'deepseek-chat',
+            enabled: true,
+            efforts: ['low', 'high', 'ultra-custom']
+          },
+          { id: 'deepseek-reasoner', enabled: false, efforts: [] }
         ],
         apiKey: '',
         apiKeyEncrypted: false,
@@ -26,7 +31,7 @@ function runtimeSettings(): AssistantRuntimeSettings {
         protocol: 'openai-responses',
         name: 'Local Router',
         baseUrl: 'http://127.0.0.1:9000/v1',
-        models: [{ id: 'model-a', enabled: true }],
+        models: [{ id: 'model-a', enabled: true, efforts: [] }],
         apiKey: '',
         apiKeyEncrypted: false,
         resolvedApiKey: 'sk-router'
@@ -37,7 +42,7 @@ function runtimeSettings(): AssistantRuntimeSettings {
         protocol: 'anthropic',
         name: 'Anthropic',
         baseUrl: 'https://api.anthropic.com',
-        models: [{ id: 'claude-sonnet', enabled: true }],
+        models: [{ id: 'claude-sonnet', enabled: true, efforts: [] }],
         apiKey: '',
         apiKeyEncrypted: false,
         resolvedApiKey: 'sk-anthropic'
@@ -48,7 +53,7 @@ function runtimeSettings(): AssistantRuntimeSettings {
         protocol: 'gemini',
         name: 'Gemini',
         baseUrl: 'https://generativelanguage.googleapis.com',
-        models: [{ id: 'gemini-pro', enabled: true }],
+        models: [{ id: 'gemini-pro', enabled: true, efforts: [] }],
         apiKey: '',
         apiKeyEncrypted: false,
         resolvedApiKey: 'sk-google'
@@ -59,7 +64,7 @@ function runtimeSettings(): AssistantRuntimeSettings {
         protocol: 'openai-chat',
         name: 'Ollama',
         baseUrl: 'http://127.0.0.1:11434/v1',
-        models: [{ id: 'llama3.2', enabled: true }],
+        models: [{ id: 'llama3.2', enabled: true, efforts: [] }],
         apiKey: '',
         apiKeyEncrypted: false,
         resolvedApiKey: ''
@@ -70,7 +75,7 @@ function runtimeSettings(): AssistantRuntimeSettings {
         protocol: 'openai-chat',
         name: 'OpenAI',
         baseUrl: 'https://api.openai.com/v1',
-        models: [{ id: 'gpt', enabled: true }],
+        models: [{ id: 'gpt', enabled: true, efforts: [] }],
         apiKey: '',
         apiKeyEncrypted: false,
         resolvedApiKey: ''
@@ -99,7 +104,15 @@ describe('assistant runtime config', () => {
         baseURL: 'https://api.deepseek.com/v1'
       },
       models: {
-        'deepseek-chat': { name: 'deepseek-chat' }
+        'deepseek-chat': {
+          name: 'deepseek-chat',
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ['low', 'high', 'ultra-custom']
+            }
+          }
+        }
       }
     });
     expect(providers.router).toMatchObject({
@@ -133,7 +146,12 @@ describe('assistant runtime config', () => {
     expect(runtime.config.permissions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ action: 'shell', resource: 'git *', effect: 'deny' }),
-        expect.objectContaining({ action: 'read', resource: '.git/**', effect: 'deny' })
+        expect.objectContaining({ action: 'read', resource: '.git/**', effect: 'deny' }),
+        expect.objectContaining({
+          action: 'external_directory',
+          resource: '*',
+          effect: 'ask'
+        })
       ])
     );
     expect(runtime.config.policies).toEqual(
@@ -149,14 +167,14 @@ describe('assistant model entries', () => {
     expect(
       normalizeAssistantModelEntries([
         ' a ',
-        { id: 'b', enabled: false },
-        { id: 'a', enabled: true },
-        { id: ' ', enabled: true },
+        { id: 'b', enabled: false, efforts: ['low', ' high ', 'low', 'default', 'bad#'] },
+        { id: 'a', enabled: true, efforts: [] },
+        { id: ' ', enabled: true, efforts: [] },
         ''
       ])
     ).toEqual([
-      { id: 'a', enabled: true },
-      { id: 'b', enabled: false }
+      { id: 'a', enabled: true, efforts: [] },
+      { id: 'b', enabled: false, efforts: ['low', 'high'] }
     ]);
   });
 });

@@ -3,17 +3,25 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { app, utilityProcess } from 'electron';
 import type {
+  AssistantAccessMode,
+  AssistantAgent,
+  AssistantAttachment,
   AssistantEvent,
+  AssistantModelFetchInput,
   AssistantModelRef,
+  AssistantQuestionAnswer,
+  AssistantRemoteModel,
   AssistantRuntimeStatus,
   AssistantSessionSnapshot,
   AssistantSessionSummary,
   AssistantSettingsUpdate,
-  AssistantSettingsView
+  AssistantSettingsView,
+  AssistantSkill
 } from '../../shared/assistant';
 import { AppError, errorMessage } from '../errors';
 import type { SettingsService } from '../settings';
 import type { Workspace } from '../workspace';
+import { fetchAssistantRemoteModels } from './catalog';
 import { buildOpenCodeRuntime } from './config';
 import type {
   HostMessage,
@@ -94,6 +102,14 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     return this.settings.setAssistantDefaultModel(model);
   }
 
+  async setAccessMode(mode: AssistantAccessMode): Promise<AssistantSettingsView> {
+    const view = this.settings.setAssistantAccessMode(mode);
+    if (this.child && this.status.state === 'ready') {
+      await this.sendToHost('setAccessMode', { mode }).catch(() => undefined);
+    }
+    return view;
+  }
+
   async getStatus(): Promise<AssistantRuntimeStatus> {
     const root = this.worldRoot();
     if (!root) {
@@ -122,8 +138,52 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     });
   }
 
-  async createSession(model: AssistantModelRef | null): Promise<AssistantSessionSummary> {
-    return this.request<AssistantSessionSummary>('createSession', { model });
+  async listAgents(): Promise<AssistantAgent[]> {
+    return this.request<AssistantAgent[]>('agents');
+  }
+
+  async listSkills(): Promise<AssistantSkill[]> {
+    return this.request<AssistantSkill[]>('skills');
+  }
+
+  async fetchRemoteModels(
+    input: AssistantModelFetchInput
+  ): Promise<AssistantRemoteModel[]> {
+    const providerId = input.providerId?.trim();
+    const stored = providerId
+      ? this.settings
+          .assistantRuntimeSettings()
+          .providers.find((provider) => provider.id === providerId)
+      : undefined;
+    const providedKey = input.apiKey?.trim() ?? '';
+    if (!providedKey && stored && input.baseUrl.trim()) {
+      let sameOrigin = false;
+      try {
+        sameOrigin =
+          new URL(stored.baseUrl).origin === new URL(input.baseUrl).origin;
+      } catch {
+        sameOrigin = false;
+      }
+      if (!sameOrigin) {
+        throw new AppError(
+          'INVALID_ARGUMENT',
+          'Base URL 已修改, 请重新输入 API Key 后再获取模型列表'
+        );
+      }
+    }
+    const apiKey = providedKey || stored?.resolvedApiKey || '';
+    return fetchAssistantRemoteModels({
+      protocol: input.protocol,
+      baseUrl: input.baseUrl,
+      apiKey
+    });
+  }
+
+  async createSession(
+    model: AssistantModelRef | null,
+    agent: string | null = null
+  ): Promise<AssistantSessionSummary> {
+    return this.request<AssistantSessionSummary>('createSession', { model, agent });
   }
 
   async getSession(sessionID: string): Promise<AssistantSessionSnapshot> {
@@ -134,8 +194,35 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     await this.request('deleteSession', { sessionID });
   }
 
-  async prompt(sessionID: string, text: string): Promise<void> {
-    await this.request('prompt', { sessionID, text });
+  async renameSession(
+    sessionID: string,
+    title: string
+  ): Promise<AssistantSessionSummary> {
+    return this.request<AssistantSessionSummary>('renameSession', {
+      sessionID,
+      title
+    });
+  }
+
+  async forkSession(sessionID: string): Promise<AssistantSessionSummary> {
+    return this.request<AssistantSessionSummary>('forkSession', { sessionID });
+  }
+
+  async setSessionPinned(sessionID: string, pinned: boolean): Promise<void> {
+    await this.request('pinSession', { sessionID, pinned });
+  }
+
+  async switchAgent(sessionID: string, agent: string): Promise<void> {
+    await this.request('switchAgent', { sessionID, agent });
+  }
+
+  async prompt(
+    sessionID: string,
+    text: string,
+    files: AssistantAttachment[] = [],
+    skills: string[] = []
+  ): Promise<void> {
+    await this.request('prompt', { sessionID, text, files, skills });
   }
 
   async interrupt(sessionID: string): Promise<void> {
@@ -156,6 +243,18 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     decision: 'once' | 'always' | 'reject'
   ): Promise<void> {
     await this.request('replyPermission', { sessionID, requestID, decision });
+  }
+
+  async replyQuestion(
+    sessionID: string,
+    questionID: string,
+    answer: AssistantQuestionAnswer
+  ): Promise<void> {
+    await this.request('replyQuestion', { sessionID, questionID, answer });
+  }
+
+  async cancelQuestion(sessionID: string, questionID: string): Promise<void> {
+    await this.request('cancelQuestion', { sessionID, questionID });
   }
 
   async restart(): Promise<AssistantRuntimeStatus> {
@@ -284,7 +383,8 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
           config: runtime.config,
           defaultModel: this.settings.assistantRuntimeSettings().defaultModel,
           providerIDs: runtime.providerIDs,
-          allowedModels: runtime.allowedModels
+          allowedModels: runtime.allowedModels,
+          accessMode: this.settings.assistantRuntimeSettings().accessMode
         }
       });
     } catch (error) {

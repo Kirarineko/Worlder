@@ -64,14 +64,29 @@ const api: WorlderApi = {
   assistantSettings: () => invoke(IPC.assistantSettings),
   assistantUpdateSettings: (input) => invoke(IPC.assistantUpdateSettings, input),
   assistantDefaultModel: (model) => invoke(IPC.assistantDefaultModel, model),
+  assistantSetAccessMode: (mode) => invoke(IPC.assistantAccessMode, mode),
   assistantStatus: () => invoke(IPC.assistantStatus),
   assistantModels: () => invoke(IPC.assistantModels),
+  assistantFetchModels: (input) => invoke(IPC.assistantFetchModels, input),
+  assistantAgents: () => invoke(IPC.assistantAgents),
+  assistantSkills: () => invoke(IPC.assistantSkills),
+  assistantPickAttachments: () => invoke(IPC.assistantPickAttachments),
   assistantRestart: () => invoke(IPC.assistantRestart),
   assistantListSessions: () => invoke(IPC.assistantListSessions),
-  assistantCreateSession: (model) => invoke(IPC.assistantCreateSession, model),
+  assistantCreateSession: (model, agent) =>
+    invoke(IPC.assistantCreateSession, model, agent),
   assistantGetSession: (sessionID) => invoke(IPC.assistantGetSession, sessionID),
   assistantDeleteSession: (sessionID) => invoke(IPC.assistantDeleteSession, sessionID),
-  assistantPrompt: (sessionID, text) => invoke(IPC.assistantPrompt, sessionID, text),
+  assistantRenameSession: (sessionID, title) =>
+    invoke(IPC.assistantRenameSession, sessionID, title),
+  assistantForkSession: (sessionID) =>
+    invoke(IPC.assistantForkSession, sessionID),
+  assistantPinSession: (sessionID, pinned) =>
+    invoke(IPC.assistantPinSession, sessionID, pinned),
+  assistantSwitchAgent: (sessionID, agent) =>
+    invoke(IPC.assistantSwitchAgent, sessionID, agent),
+  assistantPrompt: (sessionID, text, files, skills) =>
+    invoke(IPC.assistantPrompt, sessionID, text, files, skills),
   assistantInterrupt: (sessionID) => invoke(IPC.assistantInterrupt, sessionID),
   assistantSwitchModel: (sessionID, model) =>
     invoke(IPC.assistantSwitchModel, sessionID, model),
@@ -79,6 +94,10 @@ const api: WorlderApi = {
     invoke(IPC.assistantRevert, sessionID, messageID),
   assistantPermissionReply: (sessionID, requestID, decision) =>
     invoke(IPC.assistantPermissionReply, sessionID, requestID, decision),
+  assistantQuestionReply: (sessionID, questionID, answer) =>
+    invoke(IPC.assistantQuestionReply, sessionID, questionID, answer),
+  assistantQuestionCancel: (sessionID, questionID) =>
+    invoke(IPC.assistantQuestionCancel, sessionID, questionID),
   gitStatus: () => invoke(IPC.gitStatus),
   gitLog: (limit) => invoke(IPC.gitLog, limit),
   gitBranches: () => invoke(IPC.gitBranches),

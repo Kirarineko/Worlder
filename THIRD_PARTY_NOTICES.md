@@ -26,7 +26,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## @opencode/sdk
+## @opencode/sdk 与 @opencode/plugin
+
+以下许可证同时适用于 `@opencode/sdk` 和 `@opencode/plugin`.
 
 MIT License
 

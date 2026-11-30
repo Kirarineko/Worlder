@@ -47,7 +47,7 @@ describe('assistant settings', () => {
           protocol: 'openai-chat',
           name: 'DeepSeek',
           baseUrl: 'https://api.deepseek.com/v1',
-          models: [{ id: 'deepseek-chat', enabled: true }],
+          models: [{ id: 'deepseek-chat', enabled: true, efforts: [] }],
           apiKey: 'sk-secret'
         }
       ],
@@ -88,7 +88,7 @@ describe('assistant settings', () => {
           protocol: 'openai-chat',
           name: 'Router',
           baseUrl: 'http://127.0.0.1:9000/v1',
-          models: [{ id: 'model-a', enabled: true }],
+          models: [{ id: 'model-a', enabled: true, efforts: [] }],
           apiKey: 'sk-router'
         }
       ],
@@ -103,8 +103,8 @@ describe('assistant settings', () => {
           name: 'Router',
           baseUrl: 'http://127.0.0.1:9000/v1',
           models: [
-            { id: 'model-a', enabled: true },
-            { id: 'model-b', enabled: false }
+            { id: 'model-a', enabled: true, efforts: [] },
+            { id: 'model-b', enabled: false, efforts: [] }
           ]
         }
       ],
@@ -112,8 +112,8 @@ describe('assistant settings', () => {
     });
     expect(service.assistantSettings().providers[0]?.hasApiKey).toBe(true);
     expect(service.assistantRuntimeSettings().providers[0]?.models).toEqual([
-      { id: 'model-a', enabled: true },
-      { id: 'model-b', enabled: false }
+      { id: 'model-a', enabled: true, efforts: [] },
+      { id: 'model-b', enabled: false, efforts: [] }
     ]);
 
     service.updateAssistantSettings({
@@ -124,7 +124,7 @@ describe('assistant settings', () => {
           protocol: 'openai-chat',
           name: 'Router',
           baseUrl: 'http://127.0.0.1:9000/v1',
-          models: [{ id: 'model-a', enabled: true }],
+          models: [{ id: 'model-a', enabled: true, efforts: [] }],
           apiKey: null
         }
       ],
@@ -132,6 +132,45 @@ describe('assistant settings', () => {
     });
     expect(service.assistantSettings().providers[0]?.hasApiKey).toBe(false);
     expect(service.assistantRuntimeSettings().providers[0]?.resolvedApiKey).toBe('');
+  });
+
+  it('keeps model efforts and default variant', () => {
+    const service = new SettingsService();
+    service.updateAssistantSettings({
+      providers: [
+        {
+          id: 'router',
+          kind: 'openai-compatible',
+          protocol: 'openai-chat',
+          name: 'Router',
+          baseUrl: 'http://127.0.0.1:9000/v1',
+          models: [
+            {
+              id: 'model-a',
+              enabled: true,
+              efforts: ['low', 'high', 'ultra-custom']
+            }
+          ]
+        }
+      ],
+      defaultModel: {
+        providerID: 'router',
+        modelID: 'model-a',
+        variant: 'high'
+      }
+    });
+    expect(service.assistantSettings().providers[0]?.models).toEqual([
+      {
+        id: 'model-a',
+        enabled: true,
+        efforts: ['low', 'high', 'ultra-custom']
+      }
+    ]);
+    expect(service.assistantSettings().defaultModel).toEqual({
+      providerID: 'router',
+      modelID: 'model-a',
+      variant: 'high'
+    });
   });
 
   it('drops default models whose provider is not configured', () => {
@@ -144,7 +183,7 @@ describe('assistant settings', () => {
           protocol: 'openai-chat',
           name: 'Ollama',
           baseUrl: 'http://127.0.0.1:11434/v1',
-          models: [{ id: 'llama3.2', enabled: true }]
+          models: [{ id: 'llama3.2', enabled: true, efforts: [] }]
         }
       ],
       defaultModel: { providerID: 'deepseek', modelID: 'deepseek-chat' }
@@ -161,6 +200,22 @@ describe('assistant settings', () => {
     ).toEqual({ providerID: 'local', modelID: 'llama3.2' });
   });
 
+  it('persists access mode and keeps it when providers update', async () => {
+    const service = new SettingsService();
+    expect(service.assistantSettings().accessMode).toBe('standard');
+    service.setAssistantAccessMode('full');
+    expect(service.assistantSettings().accessMode).toBe('full');
+    service.updateAssistantSettings({ providers: [], defaultModel: null });
+    expect(service.assistantSettings().accessMode).toBe('full');
+    await vi.waitFor(() => {
+      expect(existsSync(join(context.userData, 'settings.json'))).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(new SettingsService().assistantSettings().accessMode).toBe('full');
+    service.setAssistantAccessMode('standard');
+    expect(service.assistantSettings().accessMode).toBe('standard');
+  });
+
   it('rejects duplicate provider ids', () => {
     const service = new SettingsService();
     expect(() =>
@@ -172,7 +227,7 @@ describe('assistant settings', () => {
             protocol: 'openai-chat',
             name: 'One',
             baseUrl: 'https://one.example.com/v1',
-            models: [{ id: 'model', enabled: true }]
+            models: [{ id: 'model', enabled: true, efforts: [] }]
           },
           {
             id: 'same',
@@ -180,7 +235,7 @@ describe('assistant settings', () => {
             protocol: 'openai-chat',
             name: 'Two',
             baseUrl: 'https://two.example.com/v1',
-            models: [{ id: 'model', enabled: true }]
+            models: [{ id: 'model', enabled: true, efforts: [] }]
           }
         ],
         defaultModel: null

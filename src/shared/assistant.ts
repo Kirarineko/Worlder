@@ -1,3 +1,5 @@
+import { assistantToolKind } from './tool-view';
+
 export type AssistantProviderKind =
   | 'deepseek'
   | 'moonshot'
@@ -91,14 +93,14 @@ export const ASSISTANT_PROVIDER_PRESETS: Record<
     kind: 'anthropic',
     label: 'Anthropic',
     description: 'Anthropic 官方接口',
-    baseUrl: 'https://api.anthropic.com',
+    baseUrl: 'https://api.anthropic.com/v1',
     needsKey: true
   },
   google: {
     kind: 'google',
     label: 'Gemini',
     description: 'Google Gemini 接口',
-    baseUrl: 'https://generativelanguage.googleapis.com',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     needsKey: true
   },
   'openai-compatible': {
@@ -246,9 +248,44 @@ export function uniqueAssistantProviderId(
   return `${normalized}-${index}`;
 }
 
+export const ASSISTANT_DEFAULT_EFFORTS = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+] as const;
+
+export function normalizeAssistantModelEfforts(value: unknown): string[] {
+  const items = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(/[\n,]/)
+      : [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of items) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const effort = item.trim().slice(0, 40);
+    if (!effort || effort.includes('#') || effort === 'default' || seen.has(effort)) {
+      continue;
+    }
+    seen.add(effort);
+    result.push(effort);
+    if (result.length >= 24) {
+      break;
+    }
+  }
+  return result;
+}
+
 export interface AssistantModelEntry {
   id: string;
   enabled: boolean;
+  efforts: string[];
 }
 
 export function normalizeAssistantModelEntries(value: unknown): AssistantModelEntry[] {
@@ -277,7 +314,8 @@ export function normalizeAssistantModelEntries(value: unknown): AssistantModelEn
     seen.add(id);
     result.push({
       id,
-      enabled: record ? record.enabled !== false : true
+      enabled: record ? record.enabled !== false : true,
+      efforts: normalizeAssistantModelEfforts(record?.efforts)
     });
     if (result.length >= 200) {
       break;
@@ -295,6 +333,7 @@ export function enabledAssistantModelIds(
 export interface AssistantModelRef {
   providerID: string;
   modelID: string;
+  variant?: string;
 }
 
 export interface AssistantModelInfo extends AssistantModelRef {
@@ -302,6 +341,20 @@ export interface AssistantModelInfo extends AssistantModelRef {
   name: string;
   contextLimit: number | null;
   outputLimit: number | null;
+  variants: string[];
+}
+
+export interface AssistantRemoteModel {
+  id: string;
+  name: string;
+  efforts: string[];
+}
+
+export interface AssistantModelFetchInput {
+  protocol: AssistantProviderProtocol;
+  baseUrl: string;
+  providerId?: string;
+  apiKey?: string | null;
 }
 
 export type AssistantToolStatus = 'streaming' | 'running' | 'completed' | 'error';
@@ -331,11 +384,18 @@ export interface AssistantMessage {
   error: string | null;
 }
 
+export type AssistantAccessMode = 'standard' | 'full';
+
+export function isAssistantAccessMode(value: unknown): value is AssistantAccessMode {
+  return value === 'standard' || value === 'full';
+}
+
 export interface AssistantPermissionRequest {
   id: string;
   sessionID: string;
   action: string;
   resources: string[];
+  scope: string[];
   message: string;
   metadata: Record<string, unknown> | null;
 }
@@ -346,13 +406,59 @@ export interface AssistantSessionSummary {
   createdAt: number;
   updatedAt: number;
   model: AssistantModelRef | null;
+  agent: string | null;
+  pinned: boolean;
   busy: boolean;
 }
+
+export interface AssistantAgent {
+  id: string;
+  name: string;
+  description: string;
+  mode: 'primary' | 'subagent' | 'all';
+}
+
+export interface AssistantSkill {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface AssistantAttachment {
+  uri: string;
+  name: string;
+}
+
+export interface AssistantQuestionOption {
+  value: string;
+  label: string;
+  description: string;
+}
+
+export interface AssistantQuestionField {
+  key: string;
+  title: string;
+  description: string;
+  options: AssistantQuestionOption[];
+  multiple: boolean;
+  custom: boolean;
+}
+
+export interface AssistantQuestion {
+  id: string;
+  sessionID: string;
+  title: string;
+  metadata: Record<string, unknown> | null;
+  fields: AssistantQuestionField[];
+}
+
+export type AssistantQuestionAnswer = Record<string, string | string[]>;
 
 export interface AssistantSessionSnapshot {
   session: AssistantSessionSummary;
   messages: AssistantMessage[];
   permissions: AssistantPermissionRequest[];
+  questions: AssistantQuestion[];
   busy: boolean;
 }
 
@@ -378,6 +484,7 @@ export interface AssistantProviderView {
 export interface AssistantSettingsView {
   providers: AssistantProviderView[];
   defaultModel: AssistantModelRef | null;
+  accessMode: AssistantAccessMode;
   keyStorage: AssistantKeyStorage;
 }
 
@@ -410,6 +517,7 @@ export type AssistantEvent =
       sessionID: string;
       session: AssistantSessionSummary;
       messages: AssistantMessage[];
+      questions: AssistantQuestion[];
     }
   | { type: 'user'; sessionID: string; message: AssistantMessage }
   | {
@@ -429,6 +537,8 @@ export type AssistantEvent =
     }
   | { type: 'permission'; request: AssistantPermissionRequest }
   | { type: 'permission-replied'; sessionID: string; requestID: string }
+  | { type: 'question'; question: AssistantQuestion }
+  | { type: 'question-resolved'; sessionID: string; questionID: string }
   | { type: 'session-title'; sessionID: string; title: string }
   | { type: 'error'; sessionID?: string; message: string };
 
@@ -441,6 +551,16 @@ export function sameAssistantModel(
       right &&
       left.providerID === right.providerID &&
       left.modelID === right.modelID
+  );
+}
+
+export function sameAssistantSelection(
+  left: AssistantModelRef | null | undefined,
+  right: AssistantModelRef | null | undefined
+): boolean {
+  return (
+    sameAssistantModel(left, right) &&
+    (left?.variant?.trim() ?? '') === (right?.variant?.trim() ?? '')
   );
 }
 
@@ -486,6 +606,12 @@ export function assistantToolSummary(tool: AssistantToolPart): string {
   const input = recordOf(tool.input);
   if (!input) {
     return tool.inputText.trim().slice(0, 120);
+  }
+  const kind = assistantToolKind(tool.name);
+  if (kind === 'glob' || kind === 'grep') {
+    return typeof input.pattern === 'string'
+      ? input.pattern.trim().slice(0, 160)
+      : '';
   }
   const candidates = [
     input.command,

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   KeyRound,
@@ -15,6 +16,7 @@ import {
   Trash2
 } from 'lucide-react';
 import {
+  ASSISTANT_DEFAULT_EFFORTS,
   ASSISTANT_PROVIDER_PRESETS,
   ASSISTANT_PROVIDER_PROTOCOLS,
   assistantModelKey,
@@ -25,17 +27,20 @@ import {
   enabledAssistantModelIds,
   isAssistantProviderIdReserved,
   isAssistantProviderIdValid,
+  normalizeAssistantModelEfforts,
   normalizeAssistantProviderId,
   sameAssistantModel,
   uniqueAssistantProviderId
 } from '@shared/assistant';
 import type {
   AssistantModelEntry,
+  AssistantModelFetchInput,
   AssistantModelRef,
   AssistantProviderInput,
   AssistantProviderKind,
   AssistantProviderProtocol,
-  AssistantProviderView
+  AssistantProviderView,
+  AssistantRemoteModel
 } from '@shared/assistant';
 import { useAssistant } from '../state/useAssistant';
 
@@ -106,7 +111,11 @@ function providerInputFromDraft(
         : assistantProviderPreset(draft.kind).label),
     baseUrl: draft.baseUrl.trim(),
     models: draft.models
-      .map((model) => ({ id: model.id.trim(), enabled: model.enabled }))
+      .map((model) => ({
+        id: model.id.trim(),
+        enabled: model.enabled,
+        efforts: normalizeAssistantModelEfforts(model.efforts)
+      }))
       .filter((model) => model.id),
     ...(draft.keyTouched ? { apiKey: draft.apiKey.trim() || null } : {})
   };
@@ -262,18 +271,290 @@ function ProviderPresetPicker({
   );
 }
 
+const DEFAULT_EFFORT_VALUES = ASSISTANT_DEFAULT_EFFORTS as readonly string[];
+
+function ModelEffortsPanel({
+  efforts,
+  onChange
+}: {
+  efforts: string[];
+  onChange: (efforts: string[]) => void;
+}) {
+  const [custom, setCustom] = useState('');
+  const [customError, setCustomError] = useState<string | null>(null);
+  const customEfforts = efforts.filter((effort) => !DEFAULT_EFFORT_VALUES.includes(effort));
+  const options = [...DEFAULT_EFFORT_VALUES, ...customEfforts];
+  const addCustom = () => {
+    const value = custom.trim().slice(0, 40);
+    if (!value) {
+      return;
+    }
+    if (value.includes('#') || value === 'default') {
+      setCustomError(value === 'default' ? 'default 是保留值' : '不能包含 #');
+      return;
+    }
+    onChange(normalizeAssistantModelEfforts([...efforts, value]));
+    setCustom('');
+    setCustomError(null);
+  };
+  return (
+    <div className="assistant-model-efforts">
+      <div className="assistant-model-efforts-head">
+        <span>允许的思考强度</span>
+        <span>选中的值会原样写入请求</span>
+      </div>
+      <div className="assistant-model-effort-grid">
+        {options.map((effort) => (
+          <label key={effort} className="assistant-model-effort-option">
+            <input
+              type="checkbox"
+              checked={efforts.includes(effort)}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? normalizeAssistantModelEfforts([...efforts, effort])
+                    : efforts.filter((item) => item !== effort)
+                )
+              }
+            />
+            <span>{effort}</span>
+          </label>
+        ))}
+      </div>
+      <div className="assistant-model-effort-custom">
+        <input
+          className="input"
+          value={custom}
+          maxLength={40}
+          placeholder="新增自定义文本"
+          onChange={(event) => {
+            setCustom(event.target.value);
+            setCustomError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              addCustom();
+            }
+          }}
+        />
+        <button type="button" className="button small" onClick={addCustom}>
+          <Plus size={11} />
+          添加
+        </button>
+      </div>
+      {customError && <span className="assistant-field-hint">{customError}</span>}
+    </div>
+  );
+}
+
+function FetchModelsDialog({
+  models,
+  fetched,
+  providerName,
+  onAdd,
+  onClose
+}: {
+  models: AssistantModelEntry[];
+  fetched: AssistantRemoteModel[];
+  providerName: string;
+  onAdd: (models: AssistantRemoteModel[]) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const existing = new Set(models.map((model) => model.id.trim()));
+  const normalized = query.trim().toLowerCase();
+  const filtered = fetched.filter(
+    (model) =>
+      !normalized ||
+      model.id.toLowerCase().includes(normalized) ||
+      model.name.toLowerCase().includes(normalized)
+  );
+  const addable = filtered.filter((model) => !existing.has(model.id));
+  const allSelected = addable.length > 0 && addable.every((model) => selected.includes(model.id));
+  const toggle = (id: string) => {
+    setSelected((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+    );
+  };
+  return (
+    <div
+      className="modal-overlay"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="modal assistant-model-fetch-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="assistant-model-fetch-title"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            onClose();
+          }
+        }}
+      >
+        <h2 id="assistant-model-fetch-title" className="modal-title">
+          选择要添加的模型
+        </h2>
+        <p className="modal-description">
+          {providerName} 返回 {fetched.length} 个模型, 已存在的不会重复添加.
+        </p>
+        <div className="assistant-model-fetch-search">
+          <Search size={13} />
+          <input
+            autoFocus
+            value={query}
+            placeholder="搜索模型 ID 或名称"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <div className="assistant-model-fetch-tools">
+          <button
+            type="button"
+            className="text-button"
+            disabled={addable.length === 0}
+            onClick={() =>
+              setSelected(
+                allSelected ? [] : addable.map((model) => model.id)
+              )
+            }
+          >
+            {allSelected ? '取消全选' : '全选可添加项'}
+          </button>
+          <span>{selected.length} 项已选</span>
+        </div>
+        <div className="assistant-model-fetch-list">
+          {filtered.length === 0 && (
+            <div className="assistant-model-fetch-empty">没有匹配的模型</div>
+          )}
+          {filtered.map((model) => {
+            const exists = existing.has(model.id);
+            return (
+              <label
+                key={model.id}
+                className={`assistant-model-fetch-row${exists ? ' exists' : ''}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={exists || selected.includes(model.id)}
+                  disabled={exists}
+                  onChange={() => toggle(model.id)}
+                />
+                <span className="assistant-model-fetch-main">
+                  <span className="assistant-model-fetch-name">{model.name}</span>
+                  {model.name !== model.id && (
+                    <span className="assistant-model-fetch-id">{model.id}</span>
+                  )}
+                  {model.efforts.length > 0 && (
+                    <span className="assistant-model-fetch-efforts">
+                      {model.efforts.join(' / ')}
+                    </span>
+                  )}
+                </span>
+                {exists && <span className="assistant-model-fetch-exists">已存在</span>}
+              </label>
+            );
+          })}
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            disabled={selected.length === 0}
+            onClick={() =>
+              onAdd(fetched.filter((model) => selected.includes(model.id)))
+            }
+          >
+            添加 {selected.length} 个模型
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ModelListEditor({
   models,
-  onChange
+  onChange,
+  protocol,
+  baseUrl,
+  apiKey,
+  storedProviderId,
+  providerName,
+  needsKey,
+  hasStoredKey
 }: {
   models: AssistantModelEntry[];
   onChange: (models: AssistantModelEntry[]) => void;
+  protocol: AssistantProviderProtocol;
+  baseUrl: string;
+  apiKey: string;
+  storedProviderId?: string;
+  providerName: string;
+  needsKey: boolean;
+  hasStoredKey: boolean;
 }) {
+  const [openEfforts, setOpenEfforts] = useState<number | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [fetched, setFetched] = useState<AssistantRemoteModel[] | null>(null);
+
+  const fetchModels = async () => {
+    setFetchError(null);
+    if (!baseUrl.trim()) {
+      setFetchError('请先填写 Base URL');
+      return;
+    }
+    if (needsKey && !apiKey.trim() && !hasStoredKey) {
+      setFetchError('请先填写 API Key');
+      return;
+    }
+    setFetching(true);
+    try {
+      const input: AssistantModelFetchInput = {
+        protocol,
+        baseUrl: baseUrl.trim(),
+        ...(storedProviderId ? { providerId: storedProviderId } : {}),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {})
+      };
+      setFetched(await window.worlder.assistantFetchModels(input));
+    } catch (error) {
+      setFetchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const addFetched = (picked: AssistantRemoteModel[]) => {
+    const seen = new Set(models.map((model) => model.id.trim()));
+    const next = [...models];
+    for (const model of picked) {
+      if (seen.has(model.id)) {
+        continue;
+      }
+      seen.add(model.id);
+      next.push({ id: model.id, enabled: true, efforts: model.efforts });
+    }
+    onChange(next);
+    setFetched(null);
+  };
+
   return (
     <div className="assistant-model-editor">
       <div className="assistant-model-editor-head">
         <span>启用</span>
         <span>模型 ID</span>
+        <span>强度</span>
         <span />
       </div>
       {models.length === 0 && (
@@ -282,53 +563,118 @@ function ModelListEditor({
         </div>
       )}
       {models.map((model, index) => (
-        <div className="assistant-model-row" key={index}>
-          <input
-            type="checkbox"
-            checked={model.enabled}
-            aria-label={`启用模型 ${model.id || index + 1}`}
-            onChange={(event) =>
-              onChange(
-                models.map((item, itemIndex) =>
-                  itemIndex === index
-                    ? { ...item, enabled: event.target.checked }
-                    : item
+        <div className="assistant-model-entry" key={index}>
+          <div className="assistant-model-row">
+            <input
+              type="checkbox"
+              checked={model.enabled}
+              aria-label={`启用模型 ${model.id || index + 1}`}
+              onChange={(event) =>
+                onChange(
+                  models.map((item, itemIndex) =>
+                    itemIndex === index
+                      ? { ...item, enabled: event.target.checked }
+                      : item
+                  )
                 )
-              )
-            }
-          />
-          <input
-            className="input"
-            value={model.id}
-            placeholder="输入模型 ID"
-            onChange={(event) =>
-              onChange(
-                models.map((item, itemIndex) =>
-                  itemIndex === index
-                    ? { ...item, id: event.target.value }
-                    : item
+              }
+            />
+            <input
+              className="input"
+              value={model.id}
+              placeholder="输入模型 ID"
+              onChange={(event) =>
+                onChange(
+                  models.map((item, itemIndex) =>
+                    itemIndex === index
+                      ? { ...item, id: event.target.value }
+                      : item
+                  )
                 )
-              )
-            }
-          />
-          <button
-            type="button"
-            className="icon-button"
-            title="删除模型"
-            onClick={() => onChange(models.filter((_item, itemIndex) => itemIndex !== index))}
-          >
-            <Trash2 size={13} />
-          </button>
+              }
+            />
+            <button
+              type="button"
+              className={`assistant-model-effort-toggle${
+                model.efforts.length > 0 ? ' has-efforts' : ''
+              }`}
+              title="设置思考强度"
+              aria-expanded={openEfforts === index}
+              onClick={() =>
+                setOpenEfforts((current) => (current === index ? null : index))
+              }
+            >
+              {openEfforts === index ? (
+                <ChevronDown size={12} />
+              ) : (
+                <ChevronRight size={12} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="删除模型"
+              onClick={() =>
+                onChange(models.filter((_item, itemIndex) => itemIndex !== index))
+              }
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+          {openEfforts === index && (
+            <ModelEffortsPanel
+              efforts={model.efforts}
+              onChange={(efforts) =>
+                onChange(
+                  models.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, efforts } : item
+                  )
+                )
+              }
+            />
+          )}
         </div>
       ))}
-      <button
-        type="button"
-        className="button small assistant-model-add"
-        onClick={() => onChange([...models, { id: '', enabled: true }])}
-      >
-        <Plus size={12} />
-        新建模型
-      </button>
+      <div className="assistant-model-actions">
+        <button
+          type="button"
+          className="button small"
+          disabled={fetching}
+          onClick={() => void fetchModels()}
+        >
+          {fetching ? (
+            <Loader2 size={12} className="spin" />
+          ) : (
+            <RefreshCw size={12} />
+          )}
+          获取模型列表
+        </button>
+        <button
+          type="button"
+          className="button small"
+          onClick={() =>
+            onChange([...models, { id: '', enabled: true, efforts: [] }])
+          }
+        >
+          <Plus size={12} />
+          新建模型
+        </button>
+      </div>
+      {fetchError && (
+        <div className="assistant-model-fetch-error">
+          <AlertTriangle size={12} />
+          <span>{fetchError}</span>
+        </div>
+      )}
+      {fetched && (
+        <FetchModelsDialog
+          models={models}
+          fetched={fetched}
+          providerName={providerName}
+          onAdd={addFetched}
+          onClose={() => setFetched(null)}
+        />
+      )}
     </div>
   );
 }
@@ -749,6 +1095,18 @@ export function AssistantSettingsPanel() {
                         onChange={(nextModels) =>
                           setDraft({ ...draft, models: nextModels })
                         }
+                        protocol={draft.protocol}
+                        baseUrl={draft.baseUrl}
+                        apiKey={draft.apiKey}
+                        storedProviderId={
+                          editingExisting ? editingId : undefined
+                        }
+                        providerName={
+                          draft.name.trim() ||
+                          assistantProviderPreset(draft.kind).label
+                        }
+                        needsKey={draftNeedsKey}
+                        hasStoredKey={draftHasStoredKey}
                       />
                     </div>
                   </div>
@@ -892,6 +1250,14 @@ export function AssistantSettingsPanel() {
                   onChange={(nextModels) =>
                     setDraft({ ...draft, models: nextModels })
                   }
+                  protocol={draft.protocol}
+                  baseUrl={draft.baseUrl}
+                  apiKey={draft.apiKey}
+                  providerName={
+                    draft.name.trim() || assistantProviderPreset(draft.kind).label
+                  }
+                  needsKey={draftNeedsKey}
+                  hasStoredKey={false}
                 />
               </div>
             </div>
@@ -944,8 +1310,8 @@ export function AssistantSettingsPanel() {
       )}
 
       <p className="assistant-settings-footnote">
-        当前版本只实现基础对话、工具调用、模型切换和对话回滚。自定义系统提示词, AGENTS.md 注入,
-        权限规则编辑和地图编辑提案会在后续版本接入。
+        当前版本已实现对话, 工具调用, 模型切换, 会话管理, 附件, Skills, 模式切换, AGENTS.md 注入,
+        权限确认和完全访问模式. 自定义系统提示词, 权限规则编辑, 地图编辑提案和文件级回滚会在后续版本接入.
       </p>
     </section>
   );

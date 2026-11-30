@@ -3,14 +3,23 @@ import { join } from 'node:path';
 import type { OpenCode as OpenCodeNamespace } from '@opencode/sdk';
 import type { OpenCodeEvent } from '@opencode/sdk';
 import type {
+  AssistantAccessMode,
+  AssistantAgent,
   AssistantEvent,
   AssistantMessage,
   AssistantModelInfo,
   AssistantModelRef,
   AssistantPermissionRequest,
+  AssistantQuestion,
+  AssistantQuestionField,
+  AssistantQuestionOption,
   AssistantSessionSummary,
+  AssistantSkill,
   AssistantToolPart
 } from '../../shared/assistant';
+import { discoverAgentsFiles } from './instructions';
+import { createPermissionPlugin } from './permission-plugin';
+import { accessModeRules, permissionDecisionNotice } from './permissions';
 import type {
   HostInitPayload,
   HostMessage,
@@ -29,6 +38,7 @@ type SdkPermission = Awaited<
   ReturnType<OpenCodeHost['permission']['list']>
 >[number];
 type SdkModel = Awaited<ReturnType<OpenCodeHost['model']['list']>>['data'][number];
+type SdkForm = Awaited<ReturnType<OpenCodeHost['sessions']['form']['list']>>[number];
 
 interface UtilityParentPort {
   postMessage(message: HostMessage): void;
@@ -89,7 +99,9 @@ let openCode: OpenCodeHost | null = null;
 let worldRoot = '';
 let allowedModelKeys = new Set<string>();
 let rootSessionIDs = new Set<string>();
+let accessMode: AssistantAccessMode = 'standard';
 let eventController: AbortController | null = null;
+const sessionModes = new Map<string, AssistantAccessMode>();
 const snapshotTimers = new Map<string, NodeJS.Timeout>();
 let sessionsTimer: NodeJS.Timeout | null = null;
 
@@ -104,12 +116,30 @@ function requireHost(): OpenCodeHost {
   return openCode;
 }
 
-function normalizePermission(permission: SdkPermission): AssistantPermissionRequest {
+async function applyAccessMode(sessionID: string): Promise<void> {
+  if (sessionModes.get(sessionID) === accessMode) {
+    return;
+  }
+  const host = requireHost();
+  await host.sessions.update({
+    sessionID,
+    permissions: accessModeRules(accessMode)
+  });
+  sessionModes.set(sessionID, accessMode);
+}
+
+type PermissionSource = Pick<
+  SdkPermission,
+  'id' | 'sessionID' | 'action' | 'resources' | 'save' | 'message' | 'metadata'
+>;
+
+function normalizePermission(permission: PermissionSource): AssistantPermissionRequest {
   return {
     id: permission.id,
     sessionID: permission.sessionID,
     action: permission.action,
     resources: [...permission.resources],
+    scope: permission.save ? [...permission.save] : [],
     message: permission.message ?? '',
     metadata:
       permission.metadata && typeof permission.metadata === 'object'
@@ -118,7 +148,86 @@ function normalizePermission(permission: SdkPermission): AssistantPermissionRequ
   };
 }
 
+function normalizeQuestionOption(value: unknown): AssistantQuestionOption | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const option = value as Record<string, unknown>;
+  const optionValue = typeof option.value === 'string' ? option.value : '';
+  const label = typeof option.label === 'string' ? option.label : optionValue;
+  if (!optionValue) {
+    return null;
+  }
+  return {
+    value: optionValue,
+    label,
+    description: typeof option.description === 'string' ? option.description : ''
+  };
+}
+
+function normalizeQuestionField(value: unknown): AssistantQuestionField | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const field = value as Record<string, unknown>;
+  const key = typeof field.key === 'string' ? field.key.trim() : '';
+  if (!key || field.hidden === true) {
+    return null;
+  }
+  const options = Array.isArray(field.options)
+    ? field.options
+        .map(normalizeQuestionOption)
+        .filter((option): option is AssistantQuestionOption => Boolean(option))
+    : [];
+  return {
+    key,
+    title: typeof field.title === 'string' ? field.title : '',
+    description: typeof field.description === 'string' ? field.description : '',
+    options,
+    multiple: field.type === 'multiselect',
+    custom: field.custom === true
+  };
+}
+
+function normalizeQuestion(form: SdkForm | unknown): AssistantQuestion | null {
+  if (!form || typeof form !== 'object' || Array.isArray(form)) {
+    return null;
+  }
+  const record = form as Record<string, unknown>;
+  const metadata =
+    record.metadata && typeof record.metadata === 'object' && !Array.isArray(record.metadata)
+      ? ({ ...(record.metadata as Record<string, unknown>) } as Record<string, unknown>)
+      : null;
+  if (metadata?.kind !== 'question') {
+    return null;
+  }
+  const id = typeof record.id === 'string' ? record.id : '';
+  const sessionID = typeof record.sessionID === 'string' ? record.sessionID : '';
+  if (!id || !sessionID) {
+    return null;
+  }
+  const fields = Array.isArray(record.fields)
+    ? record.fields
+        .map(normalizeQuestionField)
+        .filter((field): field is AssistantQuestionField => Boolean(field))
+    : [];
+  if (fields.length === 0) {
+    return null;
+  }
+  return {
+    id,
+    sessionID,
+    title: typeof record.title === 'string' ? record.title : '',
+    metadata,
+    fields
+  };
+}
+
 function normalizeSession(session: SdkSession): AssistantSessionSummary {
+  const metadata =
+    session.metadata && typeof session.metadata === 'object'
+      ? (session.metadata as Record<string, unknown>)
+      : null;
   return {
     id: session.id,
     title: session.title?.trim() ?? '',
@@ -127,9 +236,12 @@ function normalizeSession(session: SdkSession): AssistantSessionSummary {
     model: session.model
       ? {
           providerID: session.model.providerID,
-          modelID: session.model.id
+          modelID: session.model.id,
+          ...(session.model.variant ? { variant: session.model.variant } : {})
         }
       : null,
+    agent: session.agent ?? null,
+    pinned: metadata?.worlderPinned === true,
     busy: (session.time.busy ?? 0) > (session.time.idle ?? 0)
   };
 }
@@ -231,7 +343,11 @@ function normalizeMessage(message: SdkMessage): AssistantMessage | null {
     createdAt: message.time.created,
     completedAt: message.time.completed ?? null,
     model: message.model
-      ? { providerID: message.model.providerID, modelID: message.model.id }
+      ? {
+          providerID: message.model.providerID,
+          modelID: message.model.id,
+          ...(message.model.variant ? { variant: message.model.variant } : {})
+        }
       : null,
     finish: message.finish ?? null,
     error: message.error?.message ?? null
@@ -278,7 +394,8 @@ function modelInfo(
     providerName: providerNames.get(model.providerID) ?? model.providerID,
     name: model.name || model.modelID,
     contextLimit: model.limit?.context ?? null,
-    outputLimit: model.limit?.output ?? null
+    outputLimit: model.limit?.output ?? null,
+    variants: (model.variants ?? []).map((variant) => variant.id)
   };
 }
 
@@ -313,16 +430,26 @@ async function refreshModels(
     (left, right) =>
       left.providerName.localeCompare(right.providerName) || left.name.localeCompare(right.name)
   );
-  const selected =
-    requested &&
-    models.some(
-      (model) =>
-        model.providerID === requested.providerID && model.modelID === requested.modelID
-    )
-      ? requested
-      : models[0]
-        ? { providerID: models[0].providerID, modelID: models[0].modelID }
-        : null;
+  const requestedModel = requested
+    ? models.find(
+        (model) =>
+          model.providerID === requested.providerID &&
+          model.modelID === requested.modelID
+      )
+    : undefined;
+  const requestedVariant =
+    requestedModel && requested?.variant && requestedModel.variants.includes(requested.variant)
+      ? requested.variant
+      : undefined;
+  const selected = requestedModel
+    ? {
+        providerID: requestedModel.providerID,
+        modelID: requestedModel.modelID,
+        ...(requestedVariant ? { variant: requestedVariant } : {})
+      }
+    : models[0]
+      ? { providerID: models[0].providerID, modelID: models[0].modelID }
+      : null;
   sendEvent({ type: 'models', models, defaultModel: selected });
   return selected;
 }
@@ -381,23 +508,49 @@ function scheduleSessionsRefresh(): void {
 async function sendSnapshot(sessionID: string): Promise<void> {
   const host = requireHost();
   try {
-    const [info, context, permissions] = await Promise.all([
+    const [info, context, permissions, forms] = await Promise.all([
       host.sessions.get({ sessionID }),
       host.sessions.context({ sessionID }),
-      host.permission.list({ sessionID }).catch(() => [])
+      host.permission.list({ sessionID }).catch(() => []),
+      host.sessions.form.list({ sessionID }).catch(() => [])
     ]);
     const session = normalizeSession(info);
     sendEvent({
       type: 'session',
       sessionID,
       session,
-      messages: normalizeMessages(context)
+      messages: normalizeMessages(context),
+      questions: forms
+        .map(normalizeQuestion)
+        .filter((question): question is AssistantQuestion => Boolean(question))
     });
     for (const permission of permissions) {
       sendEvent({ type: 'permission', request: normalizePermission(permission) });
     }
   } catch (error) {
     sendEvent({ type: 'error', sessionID, message: messageOf(error) });
+  }
+}
+
+function scheduleQuestionSync(sessionID: string): void {
+  for (const delay of [150, 600]) {
+    setTimeout(() => {
+      const host = openCode;
+      if (!host) {
+        return;
+      }
+      void host.sessions.form
+        .list({ sessionID })
+        .then((forms) => {
+          for (const form of forms) {
+            const question = normalizeQuestion(form);
+            if (question) {
+              sendEvent({ type: 'question', question });
+            }
+          }
+        })
+        .catch(() => undefined);
+    }, delay);
   }
 }
 
@@ -514,6 +667,14 @@ function handleSessionEvent(event: OpenCodeEvent): void {
           completedAt: null
         }
       });
+      if (
+        data.name === 'question' ||
+        (data.input &&
+          typeof data.input === 'object' &&
+          'questions' in data.input)
+      ) {
+        scheduleQuestionSync(sessionID);
+      }
       return;
     }
     case 'session.tool.success': {
@@ -614,6 +775,11 @@ function handleSessionEvent(event: OpenCodeEvent): void {
       }
       return;
     }
+    case 'session.agent.selected': {
+      scheduleSnapshot(sessionID, 20);
+      scheduleSessionsRefresh();
+      return;
+    }
     default:
       return;
   }
@@ -624,15 +790,7 @@ function handleEvent(event: OpenCodeEvent): void {
     const data = event.data;
     sendEvent({
       type: 'permission',
-      request: {
-        id: data.id,
-        sessionID: data.sessionID,
-        action: data.action,
-        resources: [...data.resources],
-        message: data.message ?? '',
-        metadata:
-          data.metadata && typeof data.metadata === 'object' ? { ...data.metadata } : null
-      }
+      request: normalizePermission(data)
     });
     return;
   }
@@ -641,6 +799,21 @@ function handleEvent(event: OpenCodeEvent): void {
       type: 'permission-replied',
       sessionID: event.data.sessionID,
       requestID: event.data.requestID
+    });
+    return;
+  }
+  if (event.type === 'form.created') {
+    const question = normalizeQuestion(event.data.form);
+    if (question && rootSessionIDs.has(question.sessionID)) {
+      sendEvent({ type: 'question', question });
+    }
+    return;
+  }
+  if (event.type === 'form.replied' || event.type === 'form.cancelled') {
+    sendEvent({
+      type: 'question-resolved',
+      sessionID: event.data.sessionID,
+      questionID: event.data.id
     });
     return;
   }
@@ -683,16 +856,24 @@ function startEventLoop(): void {
 async function initialize(payload: HostInitPayload): Promise<AssistantModelRef | null> {
   const sdk = await import('@opencode/sdk');
   worldRoot = payload.worldRoot;
+  accessMode = payload.accessMode === 'full' ? 'full' : 'standard';
+  sessionModes.clear();
   allowedModelKeys = new Set(
     (payload.allowedModels ?? []).map(
       (model) => `${model.providerID}/${model.modelID}`
     )
   );
+  const agentsFiles = await discoverAgentsFiles(worldRoot);
+  const permissionPlugin = createPermissionPlugin(() => accessMode);
   openCode = await sdk.OpenCode.create({
     database: { path: payload.databasePath },
+    plugins: [permissionPlugin],
     config: {
       project: false,
-      content: JSON.stringify(payload.config)
+      content: JSON.stringify({
+        ...payload.config,
+        ...(agentsFiles.length > 0 ? { instructions: agentsFiles } : {})
+      })
     },
     instructions: { claude: false },
     log: {
@@ -758,54 +939,159 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
     case 'listSessions': {
       return refreshSessions();
     }
+    case 'setAccessMode': {
+      accessMode = request.mode === 'full' ? 'full' : 'standard';
+      return null;
+    }
     case 'models': {
       await refreshModels(request.model);
       return null;
     }
+    case 'agents': {
+      const result = await host.agent.list({ location: { directory: worldRoot } });
+      return result.data
+        .filter(
+          (agent) =>
+            !agent.hidden && (agent.mode === 'primary' || agent.mode === 'all')
+        )
+        .map(
+          (agent): AssistantAgent => ({
+            id: agent.id,
+            name: agent.name,
+            description: agent.description ?? '',
+            mode: agent.mode
+          })
+        );
+    }
+    case 'skills': {
+      const result = await host.skill.list({ location: { directory: worldRoot } });
+      return result.data.map(
+        (skill): AssistantSkill => ({
+          id: skill.id,
+          name: skill.name,
+          description: skill.description ?? ''
+        })
+      );
+    }
     case 'createSession': {
       const info = await host.sessions.create({
         location: { directory: worldRoot },
+        agent: request.agent ?? undefined,
         model: request.model
-          ? { providerID: request.model.providerID, id: request.model.modelID }
-          : undefined
+          ? {
+              providerID: request.model.providerID,
+              id: request.model.modelID,
+              ...(request.model.variant ? { variant: request.model.variant } : {})
+            }
+          : undefined,
+        permissions: accessModeRules(accessMode)
       });
       rootSessionIDs.add(info.id);
+      sessionModes.set(info.id, accessMode);
       await refreshSessions();
       return normalizeSession(info);
     }
     case 'getSession': {
-      const [info, context, permissions] = await Promise.all([
+      const [info, context, permissions, forms] = await Promise.all([
         host.sessions.get({ sessionID: request.sessionID }),
         host.sessions.context({ sessionID: request.sessionID }),
-        host.permission.list({ sessionID: request.sessionID }).catch(() => [])
+        host.permission.list({ sessionID: request.sessionID }).catch(() => []),
+        host.sessions.form.list({ sessionID: request.sessionID }).catch(() => [])
       ]);
       const session = normalizeSession(info);
       return {
         session,
         messages: normalizeMessages(context),
         permissions: permissions.map(normalizePermission),
+        questions: forms
+          .map(normalizeQuestion)
+          .filter((question): question is AssistantQuestion => Boolean(question)),
         busy: (info.time.busy ?? 0) > (info.time.idle ?? 0)
       };
     }
     case 'deleteSession': {
       await host.sessions.remove({ sessionID: request.sessionID });
       rootSessionIDs.delete(request.sessionID);
+      sessionModes.delete(request.sessionID);
+      await refreshSessions();
+      return null;
+    }
+    case 'renameSession': {
+      const title = request.title.trim().slice(0, 120);
+      if (!title) {
+        throw new Error('会话标题不能为空');
+      }
+      await host.sessions.update({ sessionID: request.sessionID, title });
+      await refreshSessions();
+      return normalizeSession(await host.sessions.get({ sessionID: request.sessionID }));
+    }
+    case 'forkSession': {
+      const source = await host.sessions.get({ sessionID: request.sessionID });
+      const forked = await host.sessions.fork({ sessionID: request.sessionID });
+      if (source.title?.trim()) {
+        await host.sessions.update({
+          sessionID: forked.id,
+          title: `${source.title.trim()} (分支)`
+        });
+      }
+      rootSessionIDs.add(forked.id);
+      sessionModes.delete(forked.id);
+      await refreshSessions();
+      return normalizeSession(await host.sessions.get({ sessionID: forked.id }));
+    }
+    case 'pinSession': {
+      const info = await host.sessions.get({ sessionID: request.sessionID });
+      const metadata =
+        info.metadata && typeof info.metadata === 'object'
+          ? { ...info.metadata }
+          : {};
+      await host.sessions.update({
+        sessionID: request.sessionID,
+        metadata: { ...metadata, worlderPinned: request.pinned }
+      });
+      await refreshSessions();
+      return null;
+    }
+    case 'switchAgent': {
+      await host.sessions.switchAgent({
+        sessionID: request.sessionID,
+        agent: request.agent
+      });
       await refreshSessions();
       return null;
     }
     case 'prompt': {
       const text = request.text.trim();
-      if (!text) {
+      const files = (request.files ?? [])
+        .filter((file) => file.uri.trim())
+        .map((file) => ({ uri: file.uri, name: file.name }));
+      const skills = (request.skills ?? [])
+        .filter((skill) => skill.trim())
+        .map((id) => ({ id }));
+      if (!text && files.length === 0 && skills.length === 0) {
         throw new Error('消息不能为空');
       }
-      const inbox = await host.sessions.prompt({ sessionID: request.sessionID, text });
+      await applyAccessMode(request.sessionID);
+      const inbox = await host.sessions.prompt({
+        sessionID: request.sessionID,
+        text,
+        ...(files.length > 0 ? { files } : {}),
+        ...(skills.length > 0 ? { skills } : {})
+      });
+      const displayText = [
+        text,
+        ...files.map((file) => `[${file.name}]`),
+        ...skills.map((skill) => `[Skill] ${skill.id}`)
+      ]
+        .filter(Boolean)
+        .join('\n');
       sendEvent({
         type: 'user',
         sessionID: request.sessionID,
         message: {
           id: inbox.id,
           role: 'user',
-          text: inbox.payload.text,
+          text: displayText,
           reasoning: '',
           tools: [],
           createdAt: inbox.time.created,
@@ -817,7 +1103,10 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
       });
       sendEvent({ type: 'busy', sessionID: request.sessionID, busy: true });
       try {
-        await ensureSessionTitle(request.sessionID, text);
+        await ensureSessionTitle(
+          request.sessionID,
+          text || files[0]?.name || skills[0]?.id || ''
+        );
       } catch {
         // Title generation is optional.
       }
@@ -834,7 +1123,8 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
         sessionID: request.sessionID,
         model: {
           providerID: request.model.providerID,
-          id: request.model.modelID
+          id: request.model.modelID,
+          ...(request.model.variant ? { variant: request.model.variant } : {})
         }
       });
       await refreshSessions();
@@ -854,10 +1144,42 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
       return null;
     }
     case 'replyPermission': {
+      const permission = await host.permission
+        .get({ sessionID: request.sessionID, requestID: request.requestID })
+        .catch(() => null);
+      if (permission) {
+        await host.sessions
+          .synthetic({
+            sessionID: permission.sessionID,
+            text: permissionDecisionNotice(permission, request.decision),
+            description: '权限决定',
+            resume: false
+          })
+          .catch(() => undefined);
+      }
       await host.permission.reply({
         sessionID: request.sessionID,
         requestID: request.requestID,
-        decision: request.decision
+        decision: request.decision,
+        ...(request.decision === 'reject'
+          ? { message: '用户拒绝了本次权限请求' }
+          : {})
+      });
+      return null;
+    }
+    case 'replyQuestion': {
+      await host.sessions.form.reply({
+        sessionID: request.sessionID,
+        formID: request.questionID,
+        answer: request.answer
+      });
+      return null;
+    }
+    case 'cancelQuestion': {
+      await host.sessions.form.cancel({
+        sessionID: request.sessionID,
+        formID: request.questionID,
+        message: '用户跳过了这个问题'
       });
       return null;
     }

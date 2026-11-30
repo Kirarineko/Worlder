@@ -5,6 +5,7 @@ import { app } from 'electron';
 import {
   assistantProviderPreset,
   assistantRuntimeProviderId,
+  isAssistantAccessMode,
   isAssistantProviderIdValid,
   isAssistantProviderKind,
   normalizeAssistantModelEntries,
@@ -13,6 +14,7 @@ import {
   uniqueAssistantProviderId
 } from '../shared/assistant';
 import type {
+  AssistantAccessMode,
   AssistantModelRef,
   AssistantProviderView,
   AssistantSettingsUpdate,
@@ -54,7 +56,7 @@ function emptySettings(): SettingsData {
       layout: { ...DEFAULT_APP_PREFERENCES.layout }
     },
     recentFiles: {},
-    assistant: { providers: [], defaultModel: null }
+    assistant: { providers: [], defaultModel: null, accessMode: 'standard' }
   };
 }
 
@@ -67,12 +69,21 @@ function normalizeModelRef(value: unknown): AssistantModelRef | null {
     typeof raw.providerID === 'string' ? raw.providerID.trim().slice(0, 120) : '';
   const modelID =
     typeof raw.modelID === 'string' ? raw.modelID.trim().slice(0, 160) : '';
-  return providerID && modelID ? { providerID, modelID } : null;
+  const variant =
+    typeof raw.variant === 'string' ? raw.variant.trim().slice(0, 40) : '';
+  if (!providerID || !modelID) {
+    return null;
+  }
+  return {
+    providerID,
+    modelID,
+    ...(variant && !variant.includes('#') ? { variant } : {})
+  };
 }
 
 function normalizeStoredAssistant(value: unknown): StoredAssistantSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { providers: [], defaultModel: null };
+    return { providers: [], defaultModel: null, accessMode: 'standard' };
   }
   const raw = value as Record<string, unknown>;
   const seen = new Set<string>();
@@ -116,7 +127,8 @@ function normalizeStoredAssistant(value: unknown): StoredAssistantSettings {
   return {
     providers,
     defaultModel:
-      defaultModel && providerIds.has(defaultModel.providerID) ? defaultModel : null
+      defaultModel && providerIds.has(defaultModel.providerID) ? defaultModel : null,
+    accessMode: isAssistantAccessMode(raw.accessMode) ? raw.accessMode : 'standard'
   };
 }
 
@@ -215,6 +227,7 @@ export class SettingsService {
     return {
       providers,
       defaultModel: this.data.assistant.defaultModel,
+      accessMode: this.data.assistant.accessMode,
       keyStorage: assistantKeyStorage()
     };
   }
@@ -226,7 +239,8 @@ export class SettingsService {
         models: provider.models.map((model) => ({ ...model })),
         resolvedApiKey: decodeAssistantKey(provider)
       })),
-      defaultModel: this.data.assistant.defaultModel
+      defaultModel: this.data.assistant.defaultModel,
+      accessMode: this.data.assistant.accessMode
     };
   }
 
@@ -286,6 +300,7 @@ export class SettingsService {
     const providerIds = new Set(providers.map((item) => item.id));
     const requestedModel = normalizeModelRef(input?.defaultModel);
     this.data.assistant = {
+      ...this.data.assistant,
       providers,
       defaultModel:
         requestedModel && providerIds.has(requestedModel.providerID) ? requestedModel : null
@@ -301,6 +316,12 @@ export class SettingsService {
     );
     this.data.assistant.defaultModel =
       normalized && providerIds.has(normalized.providerID) ? normalized : null;
+    this.persist();
+    return this.assistantSettings();
+  }
+
+  setAssistantAccessMode(mode: AssistantAccessMode): AssistantSettingsView {
+    this.data.assistant.accessMode = isAssistantAccessMode(mode) ? mode : 'standard';
     this.persist();
     return this.assistantSettings();
   }

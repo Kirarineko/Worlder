@@ -1,8 +1,9 @@
 # 内置助手与 AI 配置
 
-- **状态**: 设计草案
+- **状态**: 实施中; 基础助手已实现, 世界专用能力和文件级回滚待做
 - **日期**: 2026-11-22
-- **范围**: 左侧 AI 配置, 右侧 Harness 栏, OpenCode V2 SDK 运行时, 权限与系统提示词
+- **更新**: 2026-11-30
+- **范围**: AI 配置, 右侧 Harness 栏, OpenCode V2 SDK 运行时, 权限与系统提示词
 - **相关**: [文档管理总览](document-management.md), [Git 面板](git.md), [ADR-0002](../adr/0002-ai-integration.md), [地图数据模型](map-model.md)
 
 ## 总览
@@ -11,33 +12,63 @@
 - 不 fork OpenCode. 使用 `@opencode/sdk` 加服务端插件和自写 React UI.
 - 不使用 OpenCode TUI 和 desktop.
 - 保留 bash, 文件读写, 网络, subagent 等一般 coding agent 能力.
-- 只对 Git 做硬限制. 提交和 checkpoint 只在主进程.
+- Git 是固定硬限制; 另外提供标准/完全访问模式和危险命令拦截. 提交和 checkpoint 只在主进程.
 - 世界根目录和子目录的 `AGENTS.md` 默认加载.
-- 项目插件默认不加载; 用户明确信任后才启用.
+- 项目插件默认不加载; 信任流程未实现, 当前不加载任意项目插件.
+
+## 实现进度 (2026-11-30)
+
+已实现:
+
+- OpenCode SDK utility process, IPC, 启动, 停止, 重启和状态显示.
+- Provider, 模型, API Key, 模型列表获取和 reasoning effort.
+- 流式聊天, 会话历史, 搜索, 置顶, 分支, 重命名, 删除和对话回滚.
+- 工具卡片, 权限审批, 工作区外路径确认, shell 命令确认, 完全访问模式, 危险命令拦截和权限决定通知.
+- `AGENTS.md` 启动时递归注入.
+- Skills, Build/Plan 模式, 文件和图片附件.
+- Git/gh 和 `.git` 路径拦截.
+
+部分实现:
+
+- Subagent 工具可用, 但没有专门 UI.
+- 真实在线回归只覆盖部分 provider; Anthropic, Gemini 和 OpenAI Responses 仍需补测.
+- 权限只有审批和访问模式; 规则编辑, 审计日志和始终允许的撤销入口未做.
+- 右侧栏有工具卡片和 diff 展示, 但没有 checkpoint 和步骤回滚.
+
+未实现:
+
+- 系统提示词替换.
+- 当前文档, 选区, 地图视口和相关条目的上下文注入.
+- World Operations 检索和地图编辑提案.
+- 会话 checkpoint 和 OpenCode snapshot; 当前 `snapshots: false`.
+- 项目插件信任流程.
+- token/费用, trajectory 和运行时日志.
 
 ## 阶段
 
-- 左侧 `AI 配置`.
-- OpenCode SDK 运行在 utility process, 随应用分发, 用户不需要安装 OpenCode.
-- 右侧 Harness 栏, 可以聊天, 带上下文, 显示工具调用, 审批, diff 和 subagent.
-- 系统提示词完全替换.
-- `AGENTS.md` 默认加载.
-- 项目插件信任提示, 未信任插件不加载.
-- World Operations 检索和地图编辑工具.
-- 地图编辑的 diff, 接受/拒绝.
-- bash, 文件写入和网络工具的权限管理.
-- Git 命令和 `.git` 路径拦截.
-- 会话 checkpoint 和 OpenCode snapshot.
+- 设置页 `AI 助手` 配置. (基础已实现)
+- OpenCode SDK 运行在 utility process, 随应用分发, 用户不需要安装 OpenCode. (已实现)
+- 右侧 Harness 栏, 可以聊天, 带上下文, 显示工具调用, 审批, diff 和 subagent. (基础已实现; 当前文档上下文, subagent 专门 UI 和地图 diff 未完成)
+- 系统提示词完全替换. (未实现)
+- `AGENTS.md` 默认加载. (已实现)
+- 项目插件信任提示, 未信任插件不加载. (未实现, 当前不加载项目插件)
+- World Operations 检索和地图编辑工具. (未实现)
+- 地图编辑的 diff, 接受/拒绝. (未实现)
+- bash, 文件写入和网络工具的权限管理. (基础已实现; 规则编辑和审计未实现)
+- Git 命令和 `.git` 路径拦截. (已实现)
+- 会话 checkpoint 和 OpenCode snapshot. (未实现)
 
-## 左侧 AI 配置
+## AI 配置
 
-选中左侧轨道 `AI 配置` 时, 资源管理器显示配置面板, 编辑区保持当前文档.
+当前实现入口在应用设置页的 "AI 助手" 区块, 不是左侧轨道. 左侧轨道方案未采用.
+
+当前已实现: Provider, 模型, API Key, Base URL, 默认模型, reasoning effort, 模型列表获取和访问模式. 其余项目仍是目标.
 
 内容:
 
-- Provider: DeepSeek, OpenAI 兼容接口, Anthropic, Gemini, Ollama, LM Studio.
+- Provider: DeepSeek, Moonshot, 阿里云百炼, OpenAI, Anthropic, Gemini, OpenAI 兼容接口, Ollama, LM Studio 和手动设置.
 - 模型列表和默认模型.
-- API Key, Base URL. Key 只存主进程和系统钥匙串.
+- API Key, Base URL. Key 由主进程使用系统安全存储保存; 系统没有安全存储时会明文保存并提示.
 - OpenCode 运行时: 版本, 状态, 启动, 停止, 重启, 日志入口.
 - 系统提示词:
   - 使用 Worlder 默认 prompt.
@@ -66,7 +97,7 @@
 
 - 独立于左侧轨道, 在任何板块都可以打开.
 - 默认关闭, 从顶栏按钮或快捷键打开.
-- 宽度 320-420px, 可拖拽, 可折叠. 窄窗口变成覆盖层.
+- 宽度 320-560px, 可拖拽, 可折叠. 窄窗口变成覆盖层.
 - 不改变左侧状态, 只压缩编辑区.
 
 布局:
@@ -76,15 +107,17 @@
 - 底部: 输入框, 附加上下文, 模型选择, 发送/停止.
 - 详情抽屉: trajectory, 工具参数, 耗时, token, subagent.
 
+当前实现: 聊天, 工具卡片, 审批卡, 对话回滚, 模型选择, 附件, Skills, Build/Plan 模式和访问模式. 地图提案卡, diff 接受/拒绝和详情抽屉未实现.
+
 右侧栏自己写 React UI, 不直接复用 OpenCode 的 TUI 或 desktop.
 
 事件处理:
 
 - 事件流不补发. 打开右侧栏时先调 `session.context` 拉历史, 再订阅实时事件.
 - 流式文本, 工具调用, 权限请求, subagent 和错误都通过事件推送.
-- 工具卡片显示命令, cwd, 参数摘要和结果.
-- 权限卡片显示请求来源, 资源, 影响范围, 支持一次, 始终允许, 拒绝.
-- diff 卡片区分 "待审地图编辑" 和 "已执行的文档编辑".
+- 工具卡片显示命令或路径, 参数和结果.
+- 权限卡片显示动作, 资源, 始终允许的范围, 支持一次, 始终允许, 拒绝.
+- 文档编辑以 diff 卡片展示; 地图提案卡和待审地图编辑未实现.
 
 ## OpenCode SDK
 
@@ -105,6 +138,8 @@
 
 ## 插件信任
 
+当前未实现. 项目插件不加载, 只加载 Worlder 内置权限插件.
+
 - 打开世界时扫描 `.opencode/plugins` 和项目配置里的插件条目.
 - 默认禁用, 不 import, 不执行.
 - 发现插件时弹出信任提示, 显示名称, 路径, 版本或 hash, 来源, 并说明插件可以执行代码, 修改 prompt, 添加工具, 访问网络和文件系统.
@@ -121,14 +156,23 @@
 
 ## AGENTS.md
 
+当前实现 (2026-11-30):
+
 - 世界根目录和子目录的 `AGENTS.md` 默认加载.
 - 由 Worlder 读取后作为项目 instructions 注入, 不依赖 OpenCode 的项目配置发现.
+- 跳过 `.git`, `.opencode`, `node_modules`; 最多加载 100 个文件; 不跟随目录符号链接.
+- 只在 host 启动时扫描. 新增或修改 `AGENTS.md` 后需要重启助手.
+- 配置面板还不能查看加载列表.
+
+约束:
+
 - `AGENTS.md` 路径必须解析到世界目录内, 拒绝符号链接逃逸.
 - 内容是项目说明, 不是 Worlder 的安全策略; 不能覆盖 Git 拦截和权限规则.
 - 仍可能包含提示注入. 工具权限和 Git 规则在模型外执行, 不依赖 `AGENTS.md` 遵守.
-- 配置面板可以查看加载了哪些 `AGENTS.md`.
 
 ## 系统提示词
+
+当前未实现, 仍使用 OpenCode 默认 prompt. 以下为目标方案.
 
 分两层:
 
@@ -169,6 +213,8 @@ ctx.session.hook("context", (event) => {
 
 ## 上下文注入
 
+当前未实现. 助手目前只能通过工具读取世界文件, 或接收手动附件.
+
 - 当前文档, 选区, 地图视口, 相关条目通过 `session.instructions.entry.put` 按 key 更新.
 - 条目在下一步边界生效, 上下文压缩后仍会保留.
 - 只放结构化信息: 路径, 标题, 条目 ID, 选区范围, 地图 bbox.
@@ -179,6 +225,8 @@ ctx.session.hook("context", (event) => {
 - `instructions.entry` 目前是 experimental API, 升级时重点回归.
 
 ## 工具
+
+当前状态: 只接入 OpenCode 内置工具. World Operations 检索和地图编辑工具还未实现.
 
 OpenCode 内置工具:
 
@@ -215,6 +263,8 @@ World Operations 是 OpenCode 的定制工具. 它不对外提供 HTTP 接口.
 
 ## 写入路径
 
+当前 `snapshots: false`, 下列 snapshot 和整体文件回滚步骤还未实现. 文档编辑目前直接执行, 只能靠 Git 面板回滚.
+
 文档写入:
 
 1. AI 通过 OpenCode 内置的 `write`, `edit` 或 `patch` 修改 Markdown.
@@ -235,27 +285,39 @@ World Operations 是 OpenCode 的定制工具. 它不对外提供 HTTP 接口.
 
 ## 权限
 
-采用 OpenCode 默认权限体系:
+采用 OpenCode 权限管线, 加一层 Worlder 产品策略:
 
-- 默认允许工具操作.
+标准模式:
+
+- 文件工具访问世界目录外的路径时询问.
+- shell 命令执行前询问, 不区分读写删除. 因为 shell 语法可以隐藏写入, 例如重定向和脚本.
 - `.env` 等敏感文件按 OpenCode 默认规则询问.
+- Git 和 gh 命令, `.git` 路径直接拒绝.
 - 保留 shell, 文件编辑, 网络和 subagent.
-- 不添加自定义 shell scanner, 目录白名单或沙箱.
-- 设置界面可以查看和调整规则, 但底层由 OpenCode 执行.
+
+完全访问模式:
+
+- 跳过常规询问, 包括工作区外路径, `.env` 读取和非危险 shell 命令.
+- 危险 shell 命令始终拦截, 例如 `rm`, `del`, `rmdir`, `erase`, `Remove-Item`, `format`, `diskpart`, `dd`, `shutdown`, `rimraf`.
+- 拦截是规则判断, 不是沙箱. 脚本内部的操作无法可靠识别.
+
+审批选项:
+
+- 允许一次.
+- 在当前工作区始终允许该范围; 由 OpenCode 保存为项目级 allow 规则.
+- 禁止, 原因返回模型.
+- 权限决定通过隐藏的 synthetic 消息告知模型.
+
+当前限制:
+
+- 设置界面只能切换访问模式; 规则编辑, 审计日志和始终允许的撤销入口未实现.
+- Git deny 规则固定; 完全访问模式也不会放开.
 
 Git 规则:
 
 - `shell` 资源 `git *`, `gh *`: deny.
 - `read` 和 `edit` 资源 `.git/**`, `.gitignore`, `.gitattributes`: deny.
 - Git 提交, checkpoint, 分支, tag 和 push 只在主进程.
-
-审批 UI:
-
-- 显示请求来源, 命令或路径, cwd, 影响范围.
-- 批准一次, 始终允许, 拒绝.
-- 拒绝后把原因返回给模型.
-- 记录审批日志.
-- "始终允许" 写入 OpenCode 的项目级 allow 规则, 但不会覆盖 Git deny.
 
 ## Git 防护
 
@@ -290,13 +352,19 @@ Git 不是完整安全网:
 
 按当前产品决策, AI 第一版接受一般 coding agent 风险, 用 "Git 拦截, 会话 checkpoint, OpenCode snapshot, 权限规则" 作为护栏. 文档和 UI 要明确这些风险, 不能写成 "Git 能兜住一切".
 
+当前实现只有 Git 拦截, 权限和对话回滚. checkpoint 和 OpenCode snapshot 尚未实现; 在补齐前, 文件级回滚需要用户依赖 Git 面板.
+
 ## 单一信任模型
 
-- 所有工具调用走 OpenCode 的权限, 审计和日志.
-- 不另建一套内置安全层.
+- 所有工具调用仍走 OpenCode 的权限管线.
+- Worlder 通过内置 plugin 在 evaluate 阶段增加访问模式和危险命令拦截, 不绕过 OpenCode.
+- 这不是独立沙箱, 也不是第二套审批系统.
+- 审批审计日志还未实现.
 - 以后若要增加外部集成, 必须新开 ADR, 重新设计边界.
 
 ## 更新与分发
+
+当前只在开发环境验证; 安装包集成, 签名和发布流程还未完成.
 
 - OpenCode 版本随应用发布, 不自动更新.
 - 不追每个版本, 只在需要修 bug, 安全, 模型兼容时升级.
@@ -307,7 +375,9 @@ Git 不是完整安全网:
 
 ## 工作流
 
-1. 用户在左侧 AI 配置里选择 Provider, 模型, 填写 Key.
+当前已实现对话, 工具审批, 文档编辑和 `AGENTS.md` 加载; 项目插件信任, 地图提案和文件级 checkpoint/回滚未实现.
+
+1. 用户在设置页的 AI 助手区块选择 Provider, 模型, 填写 Key.
 2. 打开世界时加载 `AGENTS.md`; 发现项目插件时弹出信任提示.
 3. 用户打开右侧 Harness.
 4. 主进程启动随应用附带的 OpenCode SDK utility process, 加载固定配置, Worlder 插件和已信任项目插件.
@@ -330,9 +400,11 @@ Git 不是完整安全网:
 
 ## 验收
 
+以下为第一版目标, 不是当前完成清单. 当前完成情况见 "实现进度".
+
 第一版:
 
-- 左侧 AI 配置可以配置 Provider, 模型, Key.
+- 设置页的 AI 助手可以配置 Provider, 模型, Key.
 - 应用不提供 MCP 配置项, 不监听 MCP 端口.
 - OpenCode 可以启动, 停止, 重启, 显示版本和状态.
 - SDK 不监听 HTTP 端口.

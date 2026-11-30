@@ -16,15 +16,21 @@ import {
   sameAssistantModel
 } from '@shared/assistant';
 import type {
+  AssistantAccessMode,
+  AssistantAgent,
+  AssistantAttachment,
   AssistantEvent,
   AssistantMessage,
   AssistantModelInfo,
   AssistantModelRef,
   AssistantPermissionRequest,
+  AssistantQuestion,
+  AssistantQuestionAnswer,
   AssistantRuntimeStatus,
   AssistantSessionSummary,
   AssistantSettingsUpdate,
-  AssistantSettingsView
+  AssistantSettingsView,
+  AssistantSkill
 } from '@shared/assistant';
 
 interface AssistantContextValue {
@@ -35,8 +41,13 @@ interface AssistantContextValue {
   activeSessionId: string | null;
   activeSession: AssistantSessionSummary | null;
   selectedModel: AssistantModelRef | null;
+  selectedAgent: string | null;
+  accessMode: AssistantAccessMode;
+  agents: AssistantAgent[];
+  skills: AssistantSkill[];
   messages: AssistantMessage[];
   permissions: AssistantPermissionRequest[];
+  questions: AssistantQuestion[];
   busy: boolean;
   loadingSession: boolean;
   savingSettings: boolean;
@@ -44,20 +55,34 @@ interface AssistantContextValue {
   initialized: boolean;
   saveSettings: (input: AssistantSettingsUpdate) => Promise<void>;
   setDefaultModel: (model: AssistantModelRef | null) => Promise<void>;
+  setAccessMode: (mode: AssistantAccessMode) => Promise<void>;
   refresh: () => Promise<void>;
   restart: () => Promise<void>;
   selectSession: (sessionID: string) => void;
   newSession: () => Promise<void>;
   deleteSession: (sessionID: string) => Promise<void>;
-  send: (text: string) => Promise<boolean>;
+  renameSession: (sessionID: string, title: string) => Promise<boolean>;
+  forkSession: (sessionID: string) => Promise<boolean>;
+  setSessionPinned: (sessionID: string, pinned: boolean) => Promise<boolean>;
+  send: (
+    text: string,
+    files?: AssistantAttachment[],
+    skills?: string[]
+  ) => Promise<boolean>;
   stop: () => Promise<void>;
   switchModel: (model: AssistantModelRef) => Promise<void>;
+  switchAgent: (agentID: string) => Promise<void>;
   revertTo: (messageID: string) => Promise<boolean>;
   replyPermission: (
     sessionID: string,
     requestID: string,
     decision: 'once' | 'always' | 'reject'
   ) => Promise<void>;
+  replyQuestion: (
+    questionID: string,
+    answer: AssistantQuestionAnswer
+  ) => Promise<boolean>;
+  cancelQuestion: (questionID: string) => Promise<boolean>;
   dismissError: () => void;
 }
 
@@ -88,7 +113,15 @@ function firstMatchingModel(
     }
     const match = models.find((model) => sameAssistantModel(model, candidate));
     if (match) {
-      return { providerID: match.providerID, modelID: match.modelID };
+      const variant =
+        candidate.variant && match.variants.includes(candidate.variant)
+          ? candidate.variant
+          : undefined;
+      return {
+        providerID: match.providerID,
+        modelID: match.modelID,
+        ...(variant ? { variant } : {})
+      };
     }
   }
   const first = models[0];
@@ -110,12 +143,16 @@ export function AssistantProvider({
     sdkVersion: '2.3.2'
   });
   const [models, setModels] = useState<AssistantModelInfo[]>([]);
+  const [agents, setAgents] = useState<AssistantAgent[]>([]);
+  const [skills, setSkills] = useState<AssistantSkill[]>([]);
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AssistantSessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSession, setActiveSession] = useState<AssistantSessionSummary | null>(null);
   const [selectedModel, setSelectedModel] = useState<AssistantModelRef | null>(null);
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [permissions, setPermissions] = useState<AssistantPermissionRequest[]>([]);
+  const [questions, setQuestions] = useState<AssistantQuestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadingSession, setLoadingSession] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -127,11 +164,13 @@ export function AssistantProvider({
   const sendingRef = useRef(false);
   const autoSwitchRef = useRef('');
   const selectedRef = useRef<AssistantModelRef | null>(null);
+  const selectedAgentRef = useRef<string | null>(null);
   const sessionsRef = useRef<AssistantSessionSummary[]>([]);
 
   activeRef.current = activeSessionId;
   busyRef.current = busy;
   selectedRef.current = selectedModel;
+  selectedAgentRef.current = selectedAgent;
   sessionsRef.current = sessions;
 
   const refresh = useCallback(async () => {
@@ -143,6 +182,12 @@ export function AssistantProvider({
     setStatus(nextStatus);
     if (nextStatus.state === 'ready') {
       await window.worlder.assistantModels();
+      const [nextAgents, nextSkills] = await Promise.all([
+        window.worlder.assistantAgents(),
+        window.worlder.assistantSkills()
+      ]);
+      setAgents(nextAgents);
+      setSkills(nextSkills);
     }
     const list = await window.worlder.assistantListSessions();
     setSessions(list);
@@ -157,12 +202,16 @@ export function AssistantProvider({
       setInitialized(false);
       setSettings(null);
       setModels([]);
+      setAgents([]);
+      setSkills([]);
+      setSelectedAgent(null);
       setSessions([]);
       setActiveSessionId(null);
       setActiveSession(null);
       setSelectedModel(null);
       setMessages([]);
       setPermissions([]);
+      setQuestions([]);
       setBusy(false);
       setError(null);
       setStatus({ state: 'idle', error: null, worldRoot: null, sdkVersion: '2.3.2' });
@@ -172,8 +221,12 @@ export function AssistantProvider({
     setActiveSessionId(null);
     setActiveSession(null);
     setSelectedModel(null);
+    setAgents([]);
+    setSkills([]);
+    setSelectedAgent(null);
     setMessages([]);
     setPermissions([]);
+    setQuestions([]);
     setSessions([]);
     setBusy(false);
     setLoadingSession(false);
@@ -194,12 +247,15 @@ export function AssistantProvider({
           }
           if (event.status.state === 'starting') {
             setPermissions([]);
+            setQuestions([]);
           }
           if (event.status.state === 'ready') {
             setError(null);
           }
           if (event.status.state === 'error') {
             setModels([]);
+            setAgents([]);
+            setSkills([]);
             setBusy(false);
             if (event.status.error) {
               setError(event.status.error);
@@ -224,6 +280,7 @@ export function AssistantProvider({
         case 'session': {
           if (event.sessionID === activeRef.current) {
             setMessages(event.messages);
+            setQuestions(event.questions);
             setActiveSession(event.session);
             setSessions((prev) => upsertSession(prev, event.session));
           } else {
@@ -267,17 +324,39 @@ export function AssistantProvider({
           return;
         }
         case 'permission': {
-          if (event.request.sessionID === activeRef.current) {
-            setPermissions((prev) =>
-              prev.some((item) => item.id === event.request.id)
-                ? prev
-                : [...prev, event.request]
-            );
-          }
+          setPermissions((prev) =>
+            prev.some((item) => item.id === event.request.id)
+              ? prev
+              : [...prev, event.request]
+          );
           return;
         }
         case 'permission-replied': {
           setPermissions((prev) => prev.filter((item) => item.id !== event.requestID));
+          return;
+        }
+        case 'question': {
+          if (event.question.sessionID === activeRef.current) {
+            setQuestions((prev) =>
+              prev.some((item) => item.id === event.question.id)
+                ? prev.map((item) =>
+                    item.id === event.question.id ? event.question : item
+                  )
+                : [...prev, event.question]
+            );
+          }
+          return;
+        }
+        case 'question-resolved': {
+          setQuestions((prev) =>
+            prev.filter(
+              (item) =>
+                !(
+                  item.id === event.questionID &&
+                  item.sessionID === event.sessionID
+                )
+            )
+          );
           return;
         }
         case 'session-title': {
@@ -306,6 +385,9 @@ export function AssistantProvider({
   }, []);
 
   useEffect(() => {
+    if (!settings) {
+      return;
+    }
     if (models.length === 0) {
       if (selectedRef.current) {
         setSelectedModel(null);
@@ -313,7 +395,13 @@ export function AssistantProvider({
       return;
     }
     const current = selectedRef.current;
-    if (current && models.some((model) => sameAssistantModel(model, current))) {
+    const matched = current
+      ? models.find((model) => sameAssistantModel(model, current))
+      : undefined;
+    if (
+      matched &&
+      (!current?.variant || matched.variants.includes(current.variant))
+    ) {
       return;
     }
     setSelectedModel(
@@ -323,19 +411,34 @@ export function AssistantProvider({
         selectedRef.current
       ])
     );
-  }, [models, settings?.defaultModel, activeSession?.model]);
+  }, [models, settings, activeSession?.model]);
+
+  useEffect(() => {
+    setSelectedAgent((current) => {
+      const sessionAgent = activeSession?.agent;
+      if (sessionAgent && agents.some((agent) => agent.id === sessionAgent)) {
+        return sessionAgent;
+      }
+      if (current && agents.some((agent) => agent.id === current)) {
+        return current;
+      }
+      return agents[0]?.id ?? null;
+    });
+  }, [agents, activeSession?.id, activeSession?.agent]);
 
   useEffect(() => {
     if (!activeSessionId) {
       setActiveSession(null);
       setMessages([]);
       setPermissions([]);
+      setQuestions([]);
       setBusy(false);
       return;
     }
     let alive = true;
     setMessages([]);
     setPermissions([]);
+    setQuestions([]);
     setBusy(false);
     setLoadingSession(true);
     void window.worlder
@@ -346,6 +449,7 @@ export function AssistantProvider({
         }
         setMessages(snapshot.messages);
         setPermissions(snapshot.permissions);
+        setQuestions(snapshot.questions);
         setBusy(snapshot.busy);
         setActiveSession(snapshot.session);
         setSessions((prev) => upsertSession(prev, snapshot.session));
@@ -357,6 +461,7 @@ export function AssistantProvider({
         if (alive) {
           setMessages([]);
           setPermissions([]);
+          setQuestions([]);
           setActiveSession(null);
           setError(messageOf(nextError));
         }
@@ -388,6 +493,7 @@ export function AssistantProvider({
         }
         setMessages(snapshot.messages);
         setPermissions(snapshot.permissions);
+        setQuestions(snapshot.questions);
         setBusy(snapshot.busy);
         setActiveSession(snapshot.session);
       })
@@ -407,6 +513,12 @@ export function AssistantProvider({
       setStatus(nextStatus);
       if (nextStatus.state === 'ready') {
         await window.worlder.assistantModels();
+        const [nextAgents, nextSkills] = await Promise.all([
+          window.worlder.assistantAgents(),
+          window.worlder.assistantSkills()
+        ]);
+        setAgents(nextAgents);
+        setSkills(nextSkills);
       }
       const list = await window.worlder.assistantListSessions();
       setSessions(list);
@@ -425,6 +537,12 @@ export function AssistantProvider({
       setStatus(next);
       if (next.state === 'ready') {
         await window.worlder.assistantModels();
+        const [nextAgents, nextSkills] = await Promise.all([
+          window.worlder.assistantAgents(),
+          window.worlder.assistantSkills()
+        ]);
+        setAgents(nextAgents);
+        setSkills(nextSkills);
       }
       const list = await window.worlder.assistantListSessions();
       setSessions(list);
@@ -442,6 +560,16 @@ export function AssistantProvider({
     }
   }, []);
 
+  const setAccessMode = useCallback(async (mode: AssistantAccessMode) => {
+    setError(null);
+    try {
+      const next = await window.worlder.assistantSetAccessMode(mode);
+      setSettings(next);
+    } catch (nextError) {
+      setError(messageOf(nextError));
+    }
+  }, []);
+
   const selectSession = useCallback((sessionID: string) => {
     setActiveSessionId(sessionID);
     setError(null);
@@ -453,6 +581,7 @@ export function AssistantProvider({
     setActiveSession(null);
     setMessages([]);
     setPermissions([]);
+    setQuestions([]);
     setBusy(false);
     setLoadingSession(false);
   }, []);
@@ -471,40 +600,104 @@ export function AssistantProvider({
     }
   }, []);
 
-  const send = useCallback(async (text: string) => {
-    const value = text.trim();
-    if (!value || busyRef.current || sendingRef.current) {
-      return false;
-    }
-    sendingRef.current = true;
-    let sessionID = activeRef.current;
+  const renameSession = useCallback(async (sessionID: string, title: string) => {
+    setError(null);
     try {
-      if (!sessionID) {
-        const model = selectedRef.current;
-        if (!model) {
-          setError('请先在设置中配置提供商和模型');
-          return false;
-        }
-        const session = await window.worlder.assistantCreateSession(model);
-        sessionID = session.id;
-        setSessions((prev) => upsertSession(prev, session));
-        setActiveSessionId(session.id);
-        setActiveSession(session);
-        setMessages([]);
-        setPermissions([]);
-      }
-      setError(null);
-      setBusy(true);
-      await window.worlder.assistantPrompt(sessionID, value);
+      const updated = await window.worlder.assistantRenameSession(sessionID, title);
+      setSessions((prev) => upsertSession(prev, updated));
+      setActiveSession((prev) => (prev?.id === sessionID ? updated : prev));
       return true;
     } catch (nextError) {
-      setBusy(false);
       setError(messageOf(nextError));
       return false;
-    } finally {
-      sendingRef.current = false;
     }
   }, []);
+
+  const forkSession = useCallback(async (sessionID: string) => {
+    setError(null);
+    try {
+      const forked = await window.worlder.assistantForkSession(sessionID);
+      const list = await window.worlder.assistantListSessions();
+      setSessions(list);
+      setActiveSessionId(forked.id);
+      return true;
+    } catch (nextError) {
+      setError(messageOf(nextError));
+      return false;
+    }
+  }, []);
+
+  const setSessionPinned = useCallback(
+    async (sessionID: string, pinned: boolean) => {
+      setError(null);
+      try {
+        await window.worlder.assistantPinSession(sessionID, pinned);
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === sessionID ? { ...session, pinned } : session
+          )
+        );
+        setActiveSession((prev) =>
+          prev?.id === sessionID ? { ...prev, pinned } : prev
+        );
+        return true;
+      } catch (nextError) {
+        setError(messageOf(nextError));
+        return false;
+      }
+    },
+    []
+  );
+
+  const send = useCallback(
+    async (
+      text: string,
+      files: AssistantAttachment[] = [],
+      skills: string[] = []
+    ) => {
+      const value = text.trim();
+      if (
+        (!value && files.length === 0 && skills.length === 0) ||
+        busyRef.current ||
+        sendingRef.current
+      ) {
+        return false;
+      }
+      sendingRef.current = true;
+      let sessionID = activeRef.current;
+      try {
+        if (!sessionID) {
+          const model = selectedRef.current;
+          if (!model) {
+            setError('请先在设置中配置提供商和模型');
+            return false;
+          }
+          const session = await window.worlder.assistantCreateSession(
+            model,
+            selectedAgentRef.current
+          );
+          sessionID = session.id;
+          setSessions((prev) => upsertSession(prev, session));
+          setActiveSessionId(session.id);
+          setActiveSession(session);
+          setMessages([]);
+          setPermissions([]);
+          setQuestions([]);
+        }
+        setError(null);
+        setBusy(true);
+        await window.worlder.assistantPrompt(sessionID, value, files, skills);
+        return true;
+      } catch (nextError) {
+        setBusy(false);
+        setError(messageOf(nextError));
+        return false;
+      } finally {
+        sendingRef.current = false;
+      }
+    },
+    []
+  );
 
   const stop = useCallback(async () => {
     const sessionID = activeRef.current;
@@ -541,6 +734,29 @@ export function AssistantProvider({
     }
   }, []);
 
+  const switchAgent = useCallback(async (agentID: string) => {
+    const previous = selectedAgentRef.current;
+    const sessionID = activeRef.current;
+    setSelectedAgent(agentID);
+    setError(null);
+    try {
+      if (sessionID) {
+        await window.worlder.assistantSwitchAgent(sessionID, agentID);
+        setActiveSession((prev) =>
+          prev ? { ...prev, agent: agentID } : prev
+        );
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === sessionID ? { ...session, agent: agentID } : session
+          )
+        );
+      }
+    } catch (nextError) {
+      setSelectedAgent(previous);
+      setError(messageOf(nextError));
+    }
+  }, []);
+
   useEffect(() => {
     if (
       status.state !== 'ready' ||
@@ -553,17 +769,26 @@ export function AssistantProvider({
       return;
     }
     const current = activeSession.model;
-    if (current && models.some((model) => sameAssistantModel(model, current))) {
+    const matched = current
+      ? models.find((model) => sameAssistantModel(model, current))
+      : undefined;
+    if (
+      matched &&
+      (!current?.variant || matched.variants.includes(current.variant))
+    ) {
       return;
     }
-    const fallback = firstMatchingModel(models, [
-      settings?.defaultModel,
-      selectedRef.current
-    ]);
+    const fallback =
+      current && matched
+        ? { providerID: matched.providerID, modelID: matched.modelID }
+        : firstMatchingModel(models, [
+            settings?.defaultModel,
+            selectedRef.current
+          ]);
     if (!fallback) {
       return;
     }
-    const key = `${activeSessionId}:${assistantModelKey(current)}:${assistantModelKey(fallback)}`;
+    const key = `${activeSessionId}:${assistantModelKey(current)}:${current?.variant ?? ''}:${assistantModelKey(fallback)}:${fallback.variant ?? ''}`;
     if (autoSwitchRef.current === key) {
       return;
     }
@@ -636,6 +861,41 @@ export function AssistantProvider({
     []
   );
 
+  const replyQuestion = useCallback(
+    async (questionID: string, answer: AssistantQuestionAnswer) => {
+      const sessionID = activeRef.current;
+      if (!sessionID) {
+        return false;
+      }
+      setError(null);
+      try {
+        await window.worlder.assistantQuestionReply(sessionID, questionID, answer);
+        setQuestions((prev) => prev.filter((item) => item.id !== questionID));
+        return true;
+      } catch (nextError) {
+        setError(messageOf(nextError));
+        return false;
+      }
+    },
+    []
+  );
+
+  const cancelQuestion = useCallback(async (questionID: string) => {
+    const sessionID = activeRef.current;
+    if (!sessionID) {
+      return false;
+    }
+    setError(null);
+    try {
+      await window.worlder.assistantQuestionCancel(sessionID, questionID);
+      setQuestions((prev) => prev.filter((item) => item.id !== questionID));
+      return true;
+    } catch (nextError) {
+      setError(messageOf(nextError));
+      return false;
+    }
+  }, []);
+
   const dismissError = useCallback(() => setError(null), []);
 
   const currentSession =
@@ -650,8 +910,13 @@ export function AssistantProvider({
       activeSessionId,
       activeSession: currentSession,
       selectedModel,
+      selectedAgent,
+      accessMode: settings?.accessMode ?? 'standard',
+      agents,
+      skills,
       messages,
       permissions,
+      questions,
       busy,
       loadingSession,
       savingSettings,
@@ -659,16 +924,23 @@ export function AssistantProvider({
       initialized,
       saveSettings,
       setDefaultModel,
+      setAccessMode,
       refresh,
       restart,
       selectSession,
       newSession,
       deleteSession,
+      renameSession,
+      forkSession,
+      setSessionPinned,
       send,
       stop,
       switchModel,
+      switchAgent,
       revertTo,
       replyPermission,
+      replyQuestion,
+      cancelQuestion,
       dismissError
     }),
     [
@@ -679,8 +951,13 @@ export function AssistantProvider({
       activeSessionId,
       currentSession,
       selectedModel,
+      selectedAgent,
+      settings?.accessMode,
+      agents,
+      skills,
       messages,
       permissions,
+      questions,
       busy,
       loadingSession,
       savingSettings,
@@ -693,11 +970,17 @@ export function AssistantProvider({
       selectSession,
       newSession,
       deleteSession,
+      renameSession,
+      forkSession,
+      setSessionPinned,
       send,
       stop,
       switchModel,
+      switchAgent,
       revertTo,
       replyPermission,
+      replyQuestion,
+      cancelQuestion,
       dismissError
     ]
   );
