@@ -481,6 +481,16 @@ export interface FileReadResult {
   mime?: string;
 }
 
+export interface ExternalFileReadResult {
+  path: string;
+  name: string;
+  kind: FileContentKind;
+  size: number;
+  mime: string;
+  content?: string;
+  preview?: string;
+}
+
 export interface SearchMatch {
   path: string;
   line: number;

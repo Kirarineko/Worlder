@@ -45,13 +45,33 @@ export interface CalendarTab {
   calendarPath: string;
 }
 
+export interface ExternalTab {
+  kind: 'external';
+  id: string;
+  path: string;
+  title: string;
+  fileKind: FileContentKind;
+  content: string;
+  mime: string;
+  size: number;
+  preview?: string;
+  loading: boolean;
+  error: string | null;
+}
+
 export interface SettingsTab {
   kind: 'settings';
   id: string;
   title: string;
 }
 
-export type OpenTab = FileTab | DiffTab | HistoryTab | CalendarTab | SettingsTab;
+export type OpenTab =
+  | FileTab
+  | DiffTab
+  | HistoryTab
+  | CalendarTab
+  | ExternalTab
+  | SettingsTab;
 
 export interface ToastItem {
   id: number;

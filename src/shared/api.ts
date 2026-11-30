@@ -30,6 +30,7 @@ import type {
   CreateTaxonNoteResult,
   CreateTaxonResult,
   CreatureSnapshot,
+  ExternalFileReadResult,
   FileNode,
   FileReadResult,
   GitBranch,
@@ -108,6 +109,7 @@ export interface WorlderApi {
   assistantAgents(): Promise<AssistantAgent[]>;
   assistantSkills(): Promise<AssistantSkill[]>;
   assistantPickAttachments(): Promise<AssistantAttachment[]>;
+  assistantReadAttachment(path: string): Promise<ExternalFileReadResult>;
   assistantRestart(): Promise<AssistantRuntimeStatus>;
   assistantListSessions(): Promise<AssistantSessionSummary[]>;
   assistantCreateSession(
@@ -130,6 +132,7 @@ export interface WorlderApi {
     skills?: string[]
   ): Promise<void>;
   assistantInterrupt(sessionID: string): Promise<void>;
+  assistantCompact(sessionID: string): Promise<void>;
   assistantSwitchModel(sessionID: string, model: AssistantModelRef): Promise<void>;
   assistantRevert(sessionID: string, messageID: string): Promise<void>;
   assistantPermissionReply(

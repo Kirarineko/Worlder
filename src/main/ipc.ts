@@ -1,6 +1,4 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
-import { basename } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { IPC } from '../shared/ipc';
 import {
   isAssistantAccessMode,
@@ -34,6 +32,7 @@ import type {
   UpdateMapOrganizationInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
+import { describeAttachment, readAttachmentFile } from './assistant/attachments';
 import type { AssistantService } from './assistant/service';
 import { SettingsService } from './settings';
 import type { Workspace } from './workspace';
@@ -184,9 +183,27 @@ function promptAttachments(value: unknown): AssistantAttachment[] {
   }
   return value.slice(0, 20).map((item) => {
     const raw = requireObject(item, 'files[]');
+    const path =
+      typeof raw.path === 'string' && raw.path ? raw.path.slice(0, 4000) : '';
+    const mime =
+      typeof raw.mime === 'string' && raw.mime ? raw.mime.slice(0, 200) : '';
+    const preview =
+      typeof raw.preview === 'string' &&
+      raw.preview.startsWith('data:image/') &&
+      raw.preview.length <= 40_000_000
+        ? raw.preview
+        : '';
+    const size =
+      typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0
+        ? raw.size
+        : null;
     return {
       uri: requireString(raw.uri, 'files[].uri').slice(0, 4000),
-      name: requireString(raw.name, 'files[].name').slice(0, 300)
+      name: requireString(raw.name, 'files[].name').slice(0, 300),
+      ...(path ? { path } : {}),
+      ...(mime ? { mime } : {}),
+      ...(size !== null ? { size } : {}),
+      ...(preview ? { preview } : {})
     };
   });
 }
@@ -652,11 +669,14 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
     if (result.canceled) {
       return [];
     }
-    return result.filePaths.slice(0, 20).map((filePath) => ({
-      uri: pathToFileURL(filePath).href,
-      name: basename(filePath)
-    }));
+    const settled = await Promise.allSettled(
+      result.filePaths.slice(0, 20).map((filePath) => describeAttachment(filePath))
+    );
+    return settled.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : []));
   });
+  register(IPC.assistantReadAttachment, (path) =>
+    readAttachmentFile(requireString(path, 'path'))
+  );
   register(IPC.assistantRestart, () => assistant.restart());
   register(IPC.assistantListSessions, () => assistant.listSessions());
   register(IPC.assistantCreateSession, (model, agent) =>
@@ -702,6 +722,9 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
   );
   register(IPC.assistantInterrupt, (sessionID) =>
     assistant.interrupt(requireString(sessionID, 'sessionID'))
+  );
+  register(IPC.assistantCompact, (sessionID) =>
+    assistant.compactContext(requireString(sessionID, 'sessionID'))
   );
   register(IPC.assistantSwitchModel, (sessionID, model) =>
     assistant.switchModel(

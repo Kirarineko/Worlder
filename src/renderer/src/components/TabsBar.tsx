@@ -31,6 +31,9 @@ function iconFor(tab: OpenTab): LucideIcon {
   if (tab.kind === 'calendar') {
     return CalendarDays;
   }
+  if (tab.kind === 'external') {
+    return FileText;
+  }
   return Settings;
 }
 
@@ -56,7 +59,9 @@ export function TabsBar({ tabs, activeTabId, onActivate, onClose, onContextMenu 
             ? tab.path
             : tab.kind === 'diff'
               ? `${tab.title} ${tab.subtitle}`
-              : tab.title;
+              : tab.kind === 'external'
+                ? tab.path
+                : tab.title;
         return (
           <div
             key={tab.id}

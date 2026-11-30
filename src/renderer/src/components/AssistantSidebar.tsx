@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  ChevronsDownUp,
   ChevronRight,
   Copy,
   FolderLock,
@@ -48,6 +49,7 @@ import type {
   AssistantToolPart
 } from '@shared/assistant';
 import { useAssistant } from '../state/useAssistant';
+import { AssistantAttachmentList } from './AssistantAttachments';
 import { AssistantQuestionComposer } from './AssistantQuestionComposer';
 import { AssistantToolDetails } from './AssistantToolResult';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -58,6 +60,7 @@ interface Props {
   onWidthCommit: (width: number) => void;
   onClose: () => void;
   onOpenSettings: () => void;
+  onOpenAttachment: (attachment: AssistantAttachment) => void;
 }
 
 function toolStatusLabel(status: AssistantToolPart['status']): string {
@@ -72,6 +75,22 @@ function toolStatusLabel(status: AssistantToolPart['status']): string {
   }
   return '完成';
 }
+
+function formatContextTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0';
+  }
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return String(Math.round(value));
+}
+
+const CONTEXT_RING_RADIUS = 7;
+const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS;
 
 function ToolCard({ tool }: { tool: AssistantToolPart }) {
   const [expanded, setExpanded] = useState(tool.status === 'error');
@@ -160,22 +179,46 @@ function CopyMessageButton({ text }: { text: string }) {
   );
 }
 
+function PendingReasoningCard() {
+  return (
+    <div className="assistant-message assistant-message-assistant">
+      <details className="assistant-reasoning assistant-reasoning-pending">
+        <summary>
+          <span className="assistant-reasoning-pending-dot" />
+          思考过程
+        </summary>
+        <div>正在等待模型响应...</div>
+      </details>
+    </div>
+  );
+}
+
 function MessageRow({
   message,
   disabled,
   busy,
-  onRevert
+  onRevert,
+  onOpenAttachment
 }: {
   message: AssistantMessage;
   disabled: boolean;
   busy: boolean;
   onRevert: (messageID: string) => void;
+  onOpenAttachment: (attachment: AssistantAttachment) => void;
 }) {
   if (message.role === 'user') {
     return (
       <div className="assistant-message assistant-message-user">
         <div className="assistant-user-bubble">
-          <div className="assistant-user-text">{message.text}</div>
+          {message.attachments && message.attachments.length > 0 && (
+            <AssistantAttachmentList
+              attachments={message.attachments}
+              onOpenFile={onOpenAttachment}
+            />
+          )}
+          {message.text && (
+            <div className="assistant-user-text">{message.text}</div>
+          )}
         </div>
         <div className="assistant-message-actions">
           <CopyMessageButton text={message.text} />
@@ -189,6 +232,13 @@ function MessageRow({
             <RotateCcw size={12} />
           </button>
         </div>
+      </div>
+    );
+  }
+  if (message.role === 'compaction') {
+    return (
+      <div className="assistant-compaction-divider">
+        <span>{message.text}</span>
       </div>
     );
   }
@@ -364,7 +414,8 @@ export function AssistantSidebar({
   onWidthChange,
   onWidthCommit,
   onClose,
-  onOpenSettings
+  onOpenSettings,
+  onOpenAttachment
 }: Props) {
   const assistant = useAssistant();
   const {
@@ -382,6 +433,8 @@ export function AssistantSidebar({
     permissions,
     questions,
     busy,
+    compacting,
+    contextTokens,
     loadingSession,
     error,
     initialized,
@@ -393,6 +446,7 @@ export function AssistantSidebar({
     setSessionPinned,
     send,
     stop,
+    compactContext,
     switchModel,
     switchAgent,
     setAccessMode,
@@ -431,12 +485,16 @@ export function AssistantSidebar({
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
   const [pickedSkills, setPickedSkills] = useState<AssistantSkill[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [contextClicks, setContextClicks] = useState(0);
+  const [contextDeadline, setContextDeadline] = useState(0);
   const [resizing, setResizing] = useState(false);
   const activeQuestion = questions[0] ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
+  const contextRef = useRef<HTMLDivElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
   const skillTipTimerRef = useRef<number | null>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
@@ -457,6 +515,9 @@ export function AssistantSidebar({
     setAttachmentError(null);
     setHistoryMenu(null);
     setRenameTarget(null);
+    setContextOpen(false);
+    setContextClicks(0);
+    setContextDeadline(0);
     stickRef.current = true;
   }, [activeSessionId]);
 
@@ -515,8 +576,49 @@ export function AssistantSidebar({
     if (activeQuestion) {
       setModelPickerOpen(false);
       setPlusOpen(false);
+      setContextOpen(false);
+      setContextClicks(0);
+      setContextDeadline(0);
     }
   }, [activeQuestion]);
+
+  useEffect(() => {
+    if (!contextOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!contextRef.current?.contains(event.target as Node)) {
+        setContextOpen(false);
+        setContextClicks(0);
+        setContextDeadline(0);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setContextOpen(false);
+        setContextClicks(0);
+        setContextDeadline(0);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [contextOpen]);
+
+  useEffect(() => {
+    if (!contextOpen || contextClicks === 0 || contextDeadline === 0) {
+      return;
+    }
+    const delay = Math.max(0, contextDeadline - Date.now());
+    const timer = window.setTimeout(() => {
+      setContextClicks(0);
+      setContextDeadline(0);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [contextOpen, contextClicks, contextDeadline]);
 
   useEffect(() => {
     if (plusOpen) {
@@ -640,9 +742,37 @@ export function AssistantSidebar({
   const canSend =
     Boolean(selectedModel) && !busy && !accessSaving && status.state === 'ready';
   const sessionTitle = assistantSessionLabel(activeSession);
+  const contextLimit = currentModel?.contextLimit ?? 0;
+  const contextPercent =
+    contextLimit > 0
+      ? Math.min(100, Math.max(0, (contextTokens / contextLimit) * 100))
+      : 0;
+  const contextPercentLabel =
+    contextLimit > 0
+      ? `${contextPercent >= 10 ? Math.round(contextPercent) : contextPercent.toFixed(1).replace(/\.0$/, '')}%`
+      : '--';
+  const canCompactContext =
+    Boolean(activeSessionId) &&
+    !busy &&
+    !compacting &&
+    status.state === 'ready';
+  const contextHint = compacting
+    ? '正在压缩上下文...'
+    : !activeSessionId
+      ? '发送第一条消息后可以压缩上下文.'
+      : busy
+        ? '会话运行中, 结束后才能压缩上下文.'
+        : contextClicks === 1
+          ? '再点 2 次触发上下文压缩 (共 3 次, 防误触).'
+          : contextClicks === 2
+            ? '再点 1 次触发上下文压缩 (共 3 次, 防误触).'
+            : '连续点击环形按钮 3 次触发上下文压缩.';
 
   const toggleModelPicker = () => {
     setPlusOpen(false);
+    setContextOpen(false);
+    setContextClicks(0);
+    setContextDeadline(0);
     if (modelPickerOpen) {
       setModelPickerOpen(false);
       return;
@@ -686,7 +816,46 @@ export function AssistantSidebar({
 
   const togglePlusMenu = () => {
     setModelPickerOpen(false);
+    setContextOpen(false);
+    setContextClicks(0);
+    setContextDeadline(0);
     setPlusOpen((value) => !value);
+  };
+
+  const handleContextClick = () => {
+    setModelPickerOpen(false);
+    setPlusOpen(false);
+    const now = Date.now();
+    if (!contextOpen) {
+      setContextOpen(true);
+      if (canCompactContext) {
+        setContextClicks(1);
+        setContextDeadline(now + 2500);
+      } else {
+        setContextClicks(0);
+        setContextDeadline(0);
+      }
+      return;
+    }
+    if (!canCompactContext) {
+      setContextClicks(0);
+      setContextDeadline(0);
+      return;
+    }
+    if (contextClicks === 0 || now > contextDeadline) {
+      setContextClicks(1);
+      setContextDeadline(now + 2500);
+      return;
+    }
+    const next = contextClicks + 1;
+    if (next >= 3) {
+      setContextClicks(0);
+      setContextDeadline(0);
+      void compactContext();
+      return;
+    }
+    setContextClicks(next);
+    setContextDeadline(now + 2500);
   };
 
   const changeAccessMode = async (mode: 'standard' | 'full') => {
@@ -1201,7 +1370,7 @@ export function AssistantSidebar({
             <Loader2 size={18} className="spin" />
             <span>正在载入会话</span>
           </div>
-        ) : messages.length === 0 && permissions.length === 0 ? (
+        ) : messages.length === 0 && permissions.length === 0 && !busy ? (
           <div className="assistant-empty">
             <div className="assistant-empty-icon">
               <Sparkles size={24} />
@@ -1224,8 +1393,14 @@ export function AssistantSidebar({
                 disabled={busy || loadingSession}
                 busy={busy}
                 onRevert={(messageID) => setPendingRevert(messageID)}
+                onOpenAttachment={onOpenAttachment}
               />
             ))}
+            {busy &&
+              (messages.length === 0 ||
+                messages[messages.length - 1]?.role === 'user') && (
+                <PendingReasoningCard />
+              )}
             {permissions.map((request) => (
               <PermissionCard
                 key={request.id}
@@ -1287,6 +1462,41 @@ export function AssistantSidebar({
             </button>
           </div>
         )}
+        {!activeQuestion &&
+          (attachments.length > 0 || pickedSkills.length > 0) && (
+            <div className="assistant-attachment-bubble">
+              <AssistantAttachmentList
+                attachments={attachments}
+                removable
+                onRemove={(file) =>
+                  setAttachments((current) =>
+                    current.filter((item) => item.uri !== file.uri)
+                  )
+                }
+                onOpenFile={onOpenAttachment}
+              />
+              {pickedSkills.length > 0 && (
+                <div className="assistant-attachment-skills">
+                  {pickedSkills.map((skill) => (
+                    <button
+                      type="button"
+                      className="assistant-attachment-chip skill"
+                      key={skill.id}
+                      title={skill.description || '点击移除 Skill'}
+                      onClick={() =>
+                        setPickedSkills((current) =>
+                          current.filter((item) => item.id !== skill.id)
+                        )
+                      }
+                    >
+                      <Sparkles size={11} />
+                      <span>{skill.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         {activeQuestion ? (
           <AssistantQuestionComposer
             key={activeQuestion.id}
@@ -1318,47 +1528,6 @@ export function AssistantSidebar({
               }
             }}
           />
-          {(attachments.length > 0 || pickedSkills.length > 0) && (
-            <div className="assistant-composer-attachments">
-              {attachments.map((file) => (
-                <span className="assistant-attachment-chip" key={file.uri}>
-                  <Paperclip size={11} />
-                  <span title={file.name}>{file.name}</span>
-                  <button
-                    type="button"
-                    title="移除附件"
-                    onClick={() =>
-                      setAttachments((current) =>
-                        current.filter((item) => item.uri !== file.uri)
-                      )
-                    }
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ))}
-              {pickedSkills.map((skill) => (
-                <span
-                  className="assistant-attachment-chip skill"
-                  key={skill.id}
-                >
-                  <Sparkles size={11} />
-                  <span title={skill.description}>{skill.name}</span>
-                  <button
-                    type="button"
-                    title="移除 Skill"
-                    onClick={() =>
-                      setPickedSkills((current) =>
-                        current.filter((item) => item.id !== skill.id)
-                      )
-                    }
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
           {attachmentError && (
             <div className="assistant-composer-error">
               <AlertCircle size={12} />
@@ -1373,6 +1542,71 @@ export function AssistantSidebar({
             </div>
           )}
           <div className="assistant-composer-footer">
+            <div className="assistant-context" ref={contextRef}>
+              <button
+                type="button"
+                className={`assistant-context-ring${
+                  contextClicks > 0 ? ' armed' : ''
+                }${compacting ? ' compacting' : ''}`}
+                title={`上下文占用 ${contextPercentLabel} (${formatContextTokens(
+                  contextTokens
+                )} / ${
+                  contextLimit > 0 ? formatContextTokens(contextLimit) : '未知'
+                })`}
+                aria-label="上下文占用和压缩"
+                aria-expanded={contextOpen}
+                onClick={handleContextClick}
+              >
+                <svg
+                  className="assistant-context-ring-chart"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <circle
+                    className="assistant-context-ring-track"
+                    cx="10"
+                    cy="10"
+                    r={CONTEXT_RING_RADIUS}
+                  />
+                  <circle
+                    className="assistant-context-ring-value"
+                    cx="10"
+                    cy="10"
+                    r={CONTEXT_RING_RADIUS}
+                    strokeDasharray={`${
+                      (contextPercent / 100) * CONTEXT_RING_CIRCUMFERENCE
+                    } ${CONTEXT_RING_CIRCUMFERENCE}`}
+                    transform="rotate(-90 10 10)"
+                  />
+                </svg>
+                <ChevronsDownUp size={8} strokeWidth={2.2} />
+              </button>
+              {contextOpen && (
+                <div
+                  className="assistant-context-popover"
+                  role="dialog"
+                  aria-label="上下文占用"
+                >
+                  <div className="assistant-context-popover-head">
+                    <span>上下文占用</span>
+                    <span>{contextPercentLabel}</span>
+                  </div>
+                  <div className="assistant-context-popover-value">
+                    <strong>{formatContextTokens(contextTokens)}</strong>
+                    <span>
+                      /{' '}
+                      {contextLimit > 0
+                        ? formatContextTokens(contextLimit)
+                        : '未知'}
+                    </span>
+                  </div>
+                  <div className="assistant-context-meter">
+                    <span style={{ width: `${contextPercent}%` }} />
+                  </div>
+                  <p>{contextHint}</p>
+                </div>
+              )}
+            </div>
             <button
               ref={modelTriggerRef}
               type="button"

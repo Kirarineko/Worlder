@@ -42,6 +42,7 @@ export type HostRequestInput =
       skills?: string[];
     }
   | { type: 'interrupt'; sessionID: string }
+  | { type: 'compact'; sessionID: string }
   | { type: 'switchModel'; sessionID: string; model: AssistantModelRef }
   | { type: 'revert'; sessionID: string; messageID: string }
   | {

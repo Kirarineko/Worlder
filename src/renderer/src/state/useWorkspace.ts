@@ -1065,6 +1065,76 @@ export function useWorkspace() {
     [pushToast, recordRecentFile, revealPath, tabs]
   );
 
+  const openExternalFile = useCallback(
+    async (input: {
+      path: string;
+      name: string;
+      mime?: string;
+      preview?: string;
+    }) => {
+      const id = `external:${input.path}`;
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === 'external' && tab.path === input.path
+      );
+      if (existing) {
+        setActiveTabId(existing.id);
+        if (panelRef.current === 'home' || panelRef.current === 'settings') {
+          setPanel('section');
+          setLastPanel('section');
+        }
+        return;
+      }
+      const tab: OpenTab = {
+        kind: 'external',
+        id,
+        path: input.path,
+        title: input.name,
+        fileKind: 'text',
+        content: '',
+        mime: input.mime ?? '',
+        size: 0,
+        ...(input.preview ? { preview: input.preview } : {}),
+        loading: true,
+        error: null
+      };
+      setTabs((prev) => (prev.some((item) => item.id === id) ? prev : [...prev, tab]));
+      setActiveTabId(id);
+      if (panelRef.current === 'home' || panelRef.current === 'settings') {
+        setPanel('section');
+        setLastPanel('section');
+      }
+      try {
+        const result = await window.worlder.assistantReadAttachment(input.path);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.kind === 'external' && item.id === id
+              ? {
+                  ...item,
+                  title: result.name || item.title,
+                  fileKind: result.kind,
+                  content: result.content ?? '',
+                  mime: result.mime,
+                  size: result.size,
+                  preview: result.preview,
+                  loading: false,
+                  error: null
+                }
+              : item
+          )
+        );
+      } catch (error) {
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.kind === 'external' && item.id === id
+              ? { ...item, loading: false, error: messageOf(error) }
+              : item
+          )
+        );
+      }
+    },
+    []
+  );
+
   const updateFileContent = useCallback((path: string, content: string) => {
     setTabs((prev) =>
       prev.map((tab) =>
@@ -2435,6 +2505,7 @@ export function useWorkspace() {
     openSettings,
     openHistory,
     openFile,
+    openExternalFile,
     activateTab,
     loadTree,
     loadEntries,

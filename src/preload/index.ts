@@ -71,6 +71,7 @@ const api: WorlderApi = {
   assistantAgents: () => invoke(IPC.assistantAgents),
   assistantSkills: () => invoke(IPC.assistantSkills),
   assistantPickAttachments: () => invoke(IPC.assistantPickAttachments),
+  assistantReadAttachment: (path) => invoke(IPC.assistantReadAttachment, path),
   assistantRestart: () => invoke(IPC.assistantRestart),
   assistantListSessions: () => invoke(IPC.assistantListSessions),
   assistantCreateSession: (model, agent) =>
@@ -88,6 +89,7 @@ const api: WorlderApi = {
   assistantPrompt: (sessionID, text, files, skills) =>
     invoke(IPC.assistantPrompt, sessionID, text, files, skills),
   assistantInterrupt: (sessionID) => invoke(IPC.assistantInterrupt, sessionID),
+  assistantCompact: (sessionID) => invoke(IPC.assistantCompact, sessionID),
   assistantSwitchModel: (sessionID, model) =>
     invoke(IPC.assistantSwitchModel, sessionID, model),
   assistantRevert: (sessionID, messageID) =>

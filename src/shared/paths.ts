@@ -39,6 +39,25 @@ export function basenameWorldPath(value: string): string {
   return index === -1 ? normalized : normalized.slice(index + 1);
 }
 
+export function relativeInsideDirectory(
+  base: string,
+  target: string
+): string | null {
+  const normalizedBase = toPosixPath(base).replace(/\/+$/, '');
+  const normalizedTarget = toPosixPath(target);
+  const caseInsensitive =
+    /^[a-zA-Z]:\//.test(normalizedBase) || normalizedBase.startsWith('//');
+  const left = caseInsensitive ? normalizedBase.toLowerCase() : normalizedBase;
+  const right = caseInsensitive ? normalizedTarget.toLowerCase() : normalizedTarget;
+  if (right === left) {
+    return '';
+  }
+  if (!right.startsWith(`${left}/`)) {
+    return null;
+  }
+  return normalizedTarget.slice(normalizedBase.length + 1);
+}
+
 export function resolveWithin(baseDir: string, reference: string): string | null {
   if (/^[a-zA-Z]:/.test(reference) || reference.startsWith('/')) {
     return null;

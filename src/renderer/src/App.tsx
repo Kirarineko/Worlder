@@ -37,6 +37,9 @@ import type {
   SectionEntry
 } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
+import { assistantAttachmentLocalPath } from '@shared/assistant';
+import type { AssistantAttachment } from '@shared/assistant';
+import { relativeInsideDirectory } from '@shared/paths';
 import { ActivityRail } from './components/ActivityRail';
 import { AssistantSidebar } from './components/AssistantSidebar';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
@@ -46,6 +49,7 @@ import { CreatureOverview } from './components/CreatureOverview';
 import { Dialog } from './components/Dialog';
 import { DiffView } from './components/DiffView';
 import { DocumentEditor } from './components/DocumentEditor';
+import { ExternalFilePreview } from './components/ExternalFilePreview';
 import { FileExplorer } from './components/FileExplorer';
 import { GitHistoryView } from './components/GitHistoryView';
 import { GitPanel } from './components/GitPanel';
@@ -246,6 +250,27 @@ export default function App() {
       });
     },
     [ws.pushToast]
+  );
+
+  const openAssistantAttachment = useCallback(
+    (attachment: AssistantAttachment) => {
+      const absolute = assistantAttachmentLocalPath(attachment);
+      if (!absolute || !world) {
+        return;
+      }
+      const relative = relativeInsideDirectory(world.root, absolute);
+      if (relative) {
+        void ws.openFile(relative);
+        return;
+      }
+      void ws.openExternalFile({
+        path: absolute,
+        name: attachment.name,
+        ...(attachment.mime ? { mime: attachment.mime } : {}),
+        ...(attachment.preview ? { preview: attachment.preview } : {})
+      });
+    },
+    [world, ws]
   );
 
   const persistPreferences = useCallback(
@@ -854,6 +879,13 @@ export default function App() {
           onSelect: () => void copyText(tab.path)
         });
       }
+      if (tab.kind === 'external') {
+        primary.push({
+          label: '复制路径',
+          icon: Copy,
+          onSelect: () => void copyText(tab.path)
+        });
+      }
       if (tab.kind === 'calendar') {
         primary.push({
           label: '打开 date.json',
@@ -979,6 +1011,16 @@ export default function App() {
           onOpenSettings={ws.openSettings}
           onOpenWorld={ws.openWorld}
           onRevealWorld={revealWorld}
+        />
+      );
+    }
+    if (activeTab?.kind === 'external') {
+      return (
+        <ExternalFilePreview
+          key={activeTab.id}
+          tab={activeTab}
+          editorFontSize={editorPreferences.fontSize}
+          editorLineHeight={editorPreferences.lineHeight}
         />
       );
     }
@@ -1483,6 +1525,7 @@ export default function App() {
                 }}
                 onClose={() => setAssistantOpen(false)}
                 onOpenSettings={openAssistantSettings}
+                onOpenAttachment={openAssistantAttachment}
               />
             )}
           </div>

@@ -229,6 +229,10 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     await this.request('interrupt', { sessionID });
   }
 
+  async compactContext(sessionID: string): Promise<void> {
+    await this.request('compact', { sessionID });
+  }
+
   async switchModel(sessionID: string, model: AssistantModelRef): Promise<void> {
     await this.request('switchModel', { sessionID, model });
   }

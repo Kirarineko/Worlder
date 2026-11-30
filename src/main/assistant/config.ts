@@ -82,6 +82,9 @@ export function buildOpenCodeRuntime(settings: AssistantRuntimeSettings): OpenCo
             modelID,
             {
               name: modelID,
+              ...(model.contextLimit && model.contextLimit > 0
+                ? { limit: { context: model.contextLimit } }
+                : {}),
               ...(efforts.length > 0
                 ? {
                     capabilities: {

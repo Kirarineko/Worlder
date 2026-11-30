@@ -49,6 +49,8 @@ interface AssistantContextValue {
   permissions: AssistantPermissionRequest[];
   questions: AssistantQuestion[];
   busy: boolean;
+  compacting: boolean;
+  contextTokens: number;
   loadingSession: boolean;
   savingSettings: boolean;
   error: string | null;
@@ -70,6 +72,7 @@ interface AssistantContextValue {
     skills?: string[]
   ) => Promise<boolean>;
   stop: () => Promise<void>;
+  compactContext: () => Promise<boolean>;
   switchModel: (model: AssistantModelRef) => Promise<void>;
   switchAgent: (agentID: string) => Promise<void>;
   revertTo: (messageID: string) => Promise<boolean>;
@@ -154,6 +157,8 @@ export function AssistantProvider({
   const [permissions, setPermissions] = useState<AssistantPermissionRequest[]>([]);
   const [questions, setQuestions] = useState<AssistantQuestion[]>([]);
   const [busy, setBusy] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [contextTokens, setContextTokens] = useState(0);
   const [loadingSession, setLoadingSession] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,6 +249,7 @@ export function AssistantProvider({
           setStatus(event.status);
           if (event.status.state !== 'ready') {
             setBusy(false);
+            setCompacting(false);
           }
           if (event.status.state === 'starting') {
             setPermissions([]);
@@ -281,10 +287,26 @@ export function AssistantProvider({
           if (event.sessionID === activeRef.current) {
             setMessages(event.messages);
             setQuestions(event.questions);
+            setContextTokens(event.contextTokens);
             setActiveSession(event.session);
             setSessions((prev) => upsertSession(prev, event.session));
           } else {
             setSessions((prev) => upsertSession(prev, event.session));
+          }
+          return;
+        }
+        case 'context': {
+          if (event.sessionID === activeRef.current) {
+            setContextTokens(event.tokens);
+          }
+          return;
+        }
+        case 'compaction': {
+          if (event.sessionID === activeRef.current) {
+            setCompacting(event.state === 'started');
+            if (event.state === 'failed') {
+              setError(event.error ?? '上下文压缩失败');
+            }
           }
           return;
         }
@@ -433,6 +455,8 @@ export function AssistantProvider({
       setPermissions([]);
       setQuestions([]);
       setBusy(false);
+      setCompacting(false);
+      setContextTokens(0);
       return;
     }
     let alive = true;
@@ -440,6 +464,8 @@ export function AssistantProvider({
     setPermissions([]);
     setQuestions([]);
     setBusy(false);
+    setCompacting(false);
+    setContextTokens(0);
     setLoadingSession(true);
     void window.worlder
       .assistantGetSession(activeSessionId)
@@ -451,6 +477,7 @@ export function AssistantProvider({
         setPermissions(snapshot.permissions);
         setQuestions(snapshot.questions);
         setBusy(snapshot.busy);
+        setContextTokens(snapshot.contextTokens);
         setActiveSession(snapshot.session);
         setSessions((prev) => upsertSession(prev, snapshot.session));
         if (snapshot.session.model) {
@@ -495,6 +522,7 @@ export function AssistantProvider({
         setPermissions(snapshot.permissions);
         setQuestions(snapshot.questions);
         setBusy(snapshot.busy);
+        setContextTokens(snapshot.contextTokens);
         setActiveSession(snapshot.session);
       })
       .catch(() => undefined);
@@ -712,6 +740,23 @@ export function AssistantProvider({
     }
   }, []);
 
+  const compactContext = useCallback(async (): Promise<boolean> => {
+    const sessionID = activeRef.current;
+    if (!sessionID) {
+      return false;
+    }
+    setError(null);
+    setCompacting(true);
+    try {
+      await window.worlder.assistantCompact(sessionID);
+      return true;
+    } catch (nextError) {
+      setCompacting(false);
+      setError(messageOf(nextError));
+      return false;
+    }
+  }, []);
+
   const switchModel = useCallback(async (model: AssistantModelRef) => {
     const previous = selectedRef.current;
     setSelectedModel(model);
@@ -918,6 +963,8 @@ export function AssistantProvider({
       permissions,
       questions,
       busy,
+      compacting,
+      contextTokens,
       loadingSession,
       savingSettings,
       error,
@@ -935,6 +982,7 @@ export function AssistantProvider({
       setSessionPinned,
       send,
       stop,
+      compactContext,
       switchModel,
       switchAgent,
       revertTo,
@@ -959,6 +1007,8 @@ export function AssistantProvider({
       permissions,
       questions,
       busy,
+      compacting,
+      contextTokens,
       loadingSession,
       savingSettings,
       error,
@@ -975,6 +1025,7 @@ export function AssistantProvider({
       setSessionPinned,
       send,
       stop,
+      compactContext,
       switchModel,
       switchAgent,
       revertTo,

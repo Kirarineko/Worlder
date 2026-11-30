@@ -286,6 +286,22 @@ export interface AssistantModelEntry {
   id: string;
   enabled: boolean;
   efforts: string[];
+  contextLimit?: number;
+}
+
+export function normalizeAssistantModelContextLimit(
+  value: unknown
+): number | null {
+  const raw =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return null;
+  }
+  return Math.min(100_000_000, Math.floor(raw));
 }
 
 export function normalizeAssistantModelEntries(value: unknown): AssistantModelEntry[] {
@@ -312,10 +328,12 @@ export function normalizeAssistantModelEntries(value: unknown): AssistantModelEn
       continue;
     }
     seen.add(id);
+    const contextLimit = normalizeAssistantModelContextLimit(record?.contextLimit);
     result.push({
       id,
       enabled: record ? record.enabled !== false : true,
-      efforts: normalizeAssistantModelEfforts(record?.efforts)
+      efforts: normalizeAssistantModelEfforts(record?.efforts),
+      ...(contextLimit !== null ? { contextLimit } : {})
     });
     if (result.length >= 200) {
       break;
@@ -373,10 +391,11 @@ export interface AssistantToolPart {
 
 export interface AssistantMessage {
   id: string;
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'compaction';
   text: string;
   reasoning: string;
   tools: AssistantToolPart[];
+  attachments?: AssistantAttachment[];
   createdAt: number;
   completedAt: number | null;
   model: AssistantModelRef | null;
@@ -427,6 +446,59 @@ export interface AssistantSkill {
 export interface AssistantAttachment {
   uri: string;
   name: string;
+  path?: string;
+  mime?: string;
+  size?: number;
+  preview?: string;
+}
+
+export function isAssistantImageAttachment(
+  attachment: AssistantAttachment
+): boolean {
+  if (attachment.mime?.startsWith('image/')) {
+    return true;
+  }
+  if (attachment.preview?.startsWith('data:image/')) {
+    return true;
+  }
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(
+    attachment.path ?? attachment.name
+  );
+}
+
+export function assistantFileNameParts(name: string): {
+  base: string;
+  extension: string;
+} {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) {
+    return { base: name, extension: '' };
+  }
+  return { base: name.slice(0, dot), extension: name.slice(dot) };
+}
+
+export function assistantAttachmentLocalPath(
+  attachment: AssistantAttachment
+): string | null {
+  if (attachment.path) {
+    return attachment.path;
+  }
+  if (!attachment.uri.startsWith('file:')) {
+    return null;
+  }
+  let pathname = attachment.uri.slice('file:'.length);
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (/^\/{2,3}[a-zA-Z]:[\\/]/.test(pathname)) {
+    return pathname.replace(/^\/+/, '').replace(/\//g, '\\');
+  }
+  if (pathname.startsWith('//')) {
+    return `\\\\${pathname.slice(2).replace(/\//g, '\\')}`;
+  }
+  return pathname;
 }
 
 export interface AssistantQuestionOption {
@@ -460,6 +532,7 @@ export interface AssistantSessionSnapshot {
   permissions: AssistantPermissionRequest[];
   questions: AssistantQuestion[];
   busy: boolean;
+  contextTokens: number;
 }
 
 export type AssistantRuntimeState = 'idle' | 'starting' | 'ready' | 'error' | 'stopped';
@@ -518,6 +591,14 @@ export type AssistantEvent =
       session: AssistantSessionSummary;
       messages: AssistantMessage[];
       questions: AssistantQuestion[];
+      contextTokens: number;
+    }
+  | { type: 'context'; sessionID: string; tokens: number }
+  | {
+      type: 'compaction';
+      sessionID: string;
+      state: 'started' | 'ended' | 'failed';
+      error?: string;
     }
   | { type: 'user'; sessionID: string; message: AssistantMessage }
   | {

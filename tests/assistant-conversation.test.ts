@@ -3,8 +3,11 @@ import {
   appendAssistantDelta,
   appendAssistantUserMessage,
   applyAssistantTool,
+  assistantAttachmentLocalPath,
+  assistantFileNameParts,
   assistantToolInputText,
   assistantToolSummary,
+  isAssistantImageAttachment,
   sameAssistantModel
 } from '../src/shared/assistant';
 import type { AssistantEvent, AssistantMessage } from '../src/shared/assistant';
@@ -113,5 +116,52 @@ describe('assistant conversation helpers', () => {
         { providerID: 'b', modelID: 'm' }
       )
     ).toBe(false);
+  });
+
+  it('recognizes image attachments and resolves local paths', () => {
+    expect(
+      isAssistantImageAttachment({
+        uri: 'file:///C:/Pictures/cat.png',
+        name: 'cat.png',
+        mime: 'image/png'
+      })
+    ).toBe(true);
+    expect(
+      isAssistantImageAttachment({
+        uri: 'file:///C:/Docs/notes.txt',
+        name: 'notes.txt'
+      })
+    ).toBe(false);
+    expect(
+      assistantAttachmentLocalPath({
+        uri: 'file:///C:/Pictures/My%20Cat.png',
+        name: 'My Cat.png'
+      })
+    ).toBe('C:\\Pictures\\My Cat.png');
+    expect(
+      assistantAttachmentLocalPath({
+        uri: 'https://example.com/a.png',
+        name: 'a.png'
+      })
+    ).toBeNull();
+  });
+
+  it('keeps the extension when splitting file names', () => {
+    expect(assistantFileNameParts('超级无敌巨长文件名称.exe')).toEqual({
+      base: '超级无敌巨长文件名称',
+      extension: '.exe'
+    });
+    expect(assistantFileNameParts('archive.tar.gz')).toEqual({
+      base: 'archive.tar',
+      extension: '.gz'
+    });
+    expect(assistantFileNameParts('.gitignore')).toEqual({
+      base: '.gitignore',
+      extension: ''
+    });
+    expect(assistantFileNameParts('README')).toEqual({
+      base: 'README',
+      extension: ''
+    });
   });
 });

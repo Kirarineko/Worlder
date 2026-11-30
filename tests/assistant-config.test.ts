@@ -17,7 +17,8 @@ function runtimeSettings(): AssistantRuntimeSettings {
           {
             id: 'deepseek-chat',
             enabled: true,
-            efforts: ['low', 'high', 'ultra-custom']
+            efforts: ['low', 'high', 'ultra-custom'],
+            contextLimit: 1000000
           },
           { id: 'deepseek-reasoner', enabled: false, efforts: [] }
         ],
@@ -106,6 +107,9 @@ describe('assistant runtime config', () => {
       models: {
         'deepseek-chat': {
           name: 'deepseek-chat',
+          limit: {
+            context: 1000000
+          },
           capabilities: {
             reasoning: {
               supported: true,
@@ -169,12 +173,14 @@ describe('assistant model entries', () => {
         ' a ',
         { id: 'b', enabled: false, efforts: ['low', ' high ', 'low', 'default', 'bad#'] },
         { id: 'a', enabled: true, efforts: [] },
+        { id: 'c', enabled: true, efforts: [], contextLimit: '1000000' },
         { id: ' ', enabled: true, efforts: [] },
         ''
       ])
     ).toEqual([
       { id: 'a', enabled: true, efforts: [] },
-      { id: 'b', enabled: false, efforts: ['low', 'high'] }
+      { id: 'b', enabled: false, efforts: ['low', 'high'] },
+      { id: 'c', enabled: true, efforts: [], contextLimit: 1000000 }
     ]);
   });
 });

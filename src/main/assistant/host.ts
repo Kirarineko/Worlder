@@ -1,10 +1,12 @@
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { OpenCode as OpenCodeNamespace } from '@opencode/sdk';
 import type { OpenCodeEvent } from '@opencode/sdk';
 import type {
   AssistantAccessMode,
   AssistantAgent,
+  AssistantAttachment,
   AssistantEvent,
   AssistantMessage,
   AssistantModelInfo,
@@ -18,6 +20,8 @@ import type {
   AssistantToolPart
 } from '../../shared/assistant';
 import { discoverAgentsFiles } from './instructions';
+import { shouldSurfaceHostLogError } from './log-filter';
+import { collectMessageHistory } from './message-history';
 import { createPermissionPlugin } from './permission-plugin';
 import { accessModeRules, permissionDecisionNotice } from './permissions';
 import type {
@@ -271,6 +275,85 @@ function contentToText(content: unknown): string {
     .join('\n');
 }
 
+function base64ByteLength(value: string): number | null {
+  if (!value) {
+    return null;
+  }
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  return Math.floor((value.length * 3) / 4) - padding;
+}
+
+function userAttachmentsFromSdk(files: unknown): AssistantAttachment[] {
+  if (!Array.isArray(files)) {
+    return [];
+  }
+  const result: AssistantAttachment[] = [];
+  for (const item of files) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const file = item as Record<string, unknown>;
+    const source =
+      file.source && typeof file.source === 'object'
+        ? (file.source as Record<string, unknown>)
+        : {};
+    const uri =
+      source.type === 'uri' && typeof source.uri === 'string' ? source.uri : '';
+    let path = '';
+    if (uri.startsWith('file:')) {
+      try {
+        path = fileURLToPath(uri);
+      } catch {
+        path = '';
+      }
+    }
+    const name =
+      typeof file.name === 'string' && file.name
+        ? file.name
+        : path
+          ? basename(path)
+          : uri;
+    if (!name) {
+      continue;
+    }
+    const mime = typeof file.mime === 'string' ? file.mime : '';
+    const data = typeof file.data === 'string' ? file.data : '';
+    const size = base64ByteLength(data);
+    const preview =
+      mime.startsWith('image/') && data && data.length <= 40_000_000
+        ? `data:${mime};base64,${data}`
+        : '';
+    result.push({
+      uri,
+      name,
+      ...(path ? { path } : {}),
+      ...(mime ? { mime } : {}),
+      ...(size !== null ? { size } : {}),
+      ...(preview ? { preview } : {})
+    });
+    if (result.length >= 20) {
+      break;
+    }
+  }
+  return result;
+}
+
+function userAttachmentsFromRequest(
+  files: AssistantAttachment[] | undefined
+): AssistantAttachment[] {
+  return (files ?? [])
+    .filter((file) => file.uri || file.path)
+    .slice(0, 20)
+    .map((file) => ({
+      uri: file.uri,
+      name: file.name,
+      ...(file.path ? { path: file.path } : {}),
+      ...(file.mime ? { mime: file.mime } : {}),
+      ...(typeof file.size === 'number' ? { size: file.size } : {}),
+      ...(file.preview ? { preview: file.preview } : {})
+    }));
+}
+
 function normalizeTool(part: Record<string, unknown>): AssistantToolPart {
   const state =
     part.state && typeof part.state === 'object'
@@ -306,10 +389,33 @@ function normalizeTool(part: Record<string, unknown>): AssistantToolPart {
 
 function normalizeMessage(message: SdkMessage): AssistantMessage | null {
   if (message.type === 'user') {
+    const attachments = userAttachmentsFromSdk(message.files);
     return {
       id: message.id,
       role: 'user',
       text: message.text,
+      reasoning: '',
+      tools: [],
+      ...(attachments.length > 0 ? { attachments } : {}),
+      createdAt: message.time.created,
+      completedAt: null,
+      model: null,
+      finish: null,
+      error: null
+    };
+  }
+  if (message.type === 'compaction') {
+    return {
+      id: message.id,
+      role: 'compaction',
+      text:
+        message.status === 'running'
+          ? '正在压缩上下文...'
+          : message.status === 'failed'
+            ? '上下文压缩失败'
+            : message.reason === 'auto'
+              ? '上下文已在此处自动压缩'
+              : '上下文已在此处压缩',
       reasoning: '',
       tools: [],
       createdAt: message.time.created,
@@ -382,6 +488,84 @@ function normalizeMessages(messages: SdkMessage[]): AssistantMessage[] {
     });
   }
   return result;
+}
+
+function finiteTokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, value)
+    : 0;
+}
+
+function contextTokensFromUsage(usage: unknown): number {
+  if (!usage || typeof usage !== 'object') {
+    return 0;
+  }
+  const record = usage as Record<string, unknown>;
+  const cache =
+    record.cache && typeof record.cache === 'object'
+      ? (record.cache as Record<string, unknown>)
+      : {};
+  return Math.floor(
+    finiteTokenCount(record.input) +
+      finiteTokenCount(cache.read) +
+      finiteTokenCount(cache.write)
+  );
+}
+
+function lastContextUsage(
+  messages: SdkMessage[],
+  boundary?: string
+): unknown {
+  let end = messages.length;
+  if (boundary) {
+    const boundaryIndex = messages.findIndex((message) => message.id === boundary);
+    if (boundaryIndex === -1) {
+      return null;
+    }
+    end = boundaryIndex;
+  }
+  let compactionIndex = -1;
+  for (let index = 0; index < end; index += 1) {
+    const message = messages[index];
+    if (message?.type === 'compaction' && message.status === 'completed') {
+      compactionIndex = index;
+    }
+  }
+  for (let index = end - 1; index > compactionIndex; index -= 1) {
+    const message = messages[index];
+    if (message?.type === 'assistant' && message.tokens) {
+      return message.tokens;
+    }
+  }
+  return null;
+}
+
+function contextTokensFromMessages(
+  messages: SdkMessage[],
+  boundary?: string
+): number {
+  return contextTokensFromUsage(lastContextUsage(messages, boundary));
+}
+
+async function loadSessionMessages(sessionID: string): Promise<SdkMessage[]> {
+  const host = requireHost();
+  return collectMessageHistory((input) =>
+    host.message.list({
+      sessionID,
+      ...input
+    })
+  );
+}
+
+function applyRevertBoundary(
+  messages: SdkMessage[],
+  boundary?: string
+): SdkMessage[] {
+  if (!boundary) {
+    return messages;
+  }
+  const index = messages.findIndex((message) => message.id === boundary);
+  return index === -1 ? messages : messages.slice(0, index);
 }
 
 function modelInfo(
@@ -508,9 +692,10 @@ function scheduleSessionsRefresh(): void {
 async function sendSnapshot(sessionID: string): Promise<void> {
   const host = requireHost();
   try {
-    const [info, context, permissions, forms] = await Promise.all([
+    const [info, context, history, permissions, forms] = await Promise.all([
       host.sessions.get({ sessionID }),
       host.sessions.context({ sessionID }),
+      loadSessionMessages(sessionID),
       host.permission.list({ sessionID }).catch(() => []),
       host.sessions.form.list({ sessionID }).catch(() => [])
     ]);
@@ -519,10 +704,13 @@ async function sendSnapshot(sessionID: string): Promise<void> {
       type: 'session',
       sessionID,
       session,
-      messages: normalizeMessages(context),
+      messages: normalizeMessages(
+        applyRevertBoundary(history, info.revert?.messageID)
+      ),
       questions: forms
         .map(normalizeQuestion)
-        .filter((question): question is AssistantQuestion => Boolean(question))
+        .filter((question): question is AssistantQuestion => Boolean(question)),
+      contextTokens: contextTokensFromMessages(context, info.revert?.messageID)
     });
     for (const permission of permissions) {
       sendEvent({ type: 'permission', request: normalizePermission(permission) });
@@ -729,6 +917,37 @@ function handleSessionEvent(event: OpenCodeEvent): void {
       sendEvent({ type: 'busy', sessionID, busy: true });
       return;
     }
+    case 'session.step.ended': {
+      sendEvent({
+        type: 'context',
+        sessionID,
+        tokens: contextTokensFromUsage(data.tokens)
+      });
+      return;
+    }
+    case 'session.compaction.started': {
+      sendEvent({ type: 'compaction', sessionID, state: 'started' });
+      return;
+    }
+    case 'session.compaction.ended': {
+      sendEvent({ type: 'compaction', sessionID, state: 'ended' });
+      scheduleSnapshot(sessionID, 20);
+      return;
+    }
+    case 'session.compaction.failed': {
+      const error =
+        data.error && typeof data.error === 'object'
+          ? String((data.error as Record<string, unknown>).message ?? '')
+          : '';
+      sendEvent({
+        type: 'compaction',
+        sessionID,
+        state: 'failed',
+        error: error || '上下文压缩失败'
+      });
+      scheduleSnapshot(sessionID, 20);
+      return;
+    }
     case 'session.execution.succeeded':
     case 'session.execution.interrupted': {
       sendEvent({ type: 'busy', sessionID, busy: false });
@@ -879,9 +1098,14 @@ async function initialize(payload: HostInitPayload): Promise<AssistantModelRef |
     log: {
       level: 'warn',
       emit: (entry) => {
-        if (entry.level === 'error') {
-          sendEvent({ type: 'error', message: entry.message });
+        if (entry.level !== 'error') {
+          return;
         }
+        if (!shouldSurfaceHostLogError(entry.message)) {
+          console.warn(`[assistant] ${entry.message}`);
+          return;
+        }
+        sendEvent({ type: 'error', message: entry.message });
       }
     }
   });
@@ -992,21 +1216,25 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
       return normalizeSession(info);
     }
     case 'getSession': {
-      const [info, context, permissions, forms] = await Promise.all([
+      const [info, context, history, permissions, forms] = await Promise.all([
         host.sessions.get({ sessionID: request.sessionID }),
         host.sessions.context({ sessionID: request.sessionID }),
+        loadSessionMessages(request.sessionID),
         host.permission.list({ sessionID: request.sessionID }).catch(() => []),
         host.sessions.form.list({ sessionID: request.sessionID }).catch(() => [])
       ]);
       const session = normalizeSession(info);
       return {
         session,
-        messages: normalizeMessages(context),
+        messages: normalizeMessages(
+          applyRevertBoundary(history, info.revert?.messageID)
+        ),
         permissions: permissions.map(normalizePermission),
         questions: forms
           .map(normalizeQuestion)
           .filter((question): question is AssistantQuestion => Boolean(question)),
-        busy: (info.time.busy ?? 0) > (info.time.idle ?? 0)
+        busy: (info.time.busy ?? 0) > (info.time.idle ?? 0),
+        contextTokens: contextTokensFromMessages(context, info.revert?.messageID)
       };
     }
     case 'deleteSession': {
@@ -1065,6 +1293,7 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
       const files = (request.files ?? [])
         .filter((file) => file.uri.trim())
         .map((file) => ({ uri: file.uri, name: file.name }));
+      const displayAttachments = userAttachmentsFromRequest(request.files);
       const skills = (request.skills ?? [])
         .filter((skill) => skill.trim())
         .map((id) => ({ id }));
@@ -1080,7 +1309,6 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
       });
       const displayText = [
         text,
-        ...files.map((file) => `[${file.name}]`),
         ...skills.map((skill) => `[Skill] ${skill.id}`)
       ]
         .filter(Boolean)
@@ -1094,6 +1322,9 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
           text: displayText,
           reasoning: '',
           tools: [],
+          ...(displayAttachments.length > 0
+            ? { attachments: displayAttachments }
+            : {}),
           createdAt: inbox.time.created,
           completedAt: null,
           model: null,
@@ -1116,6 +1347,10 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
     }
     case 'interrupt': {
       await host.sessions.interrupt({ sessionID: request.sessionID });
+      return null;
+    }
+    case 'compact': {
+      await host.sessions.compact({ sessionID: request.sessionID });
       return null;
     }
     case 'switchModel': {

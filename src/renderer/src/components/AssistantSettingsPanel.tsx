@@ -27,6 +27,7 @@ import {
   enabledAssistantModelIds,
   isAssistantProviderIdReserved,
   isAssistantProviderIdValid,
+  normalizeAssistantModelContextLimit,
   normalizeAssistantModelEfforts,
   normalizeAssistantProviderId,
   sameAssistantModel,
@@ -111,11 +112,15 @@ function providerInputFromDraft(
         : assistantProviderPreset(draft.kind).label),
     baseUrl: draft.baseUrl.trim(),
     models: draft.models
-      .map((model) => ({
-        id: model.id.trim(),
-        enabled: model.enabled,
-        efforts: normalizeAssistantModelEfforts(model.efforts)
-      }))
+      .map((model) => {
+        const contextLimit = normalizeAssistantModelContextLimit(model.contextLimit);
+        return {
+          id: model.id.trim(),
+          enabled: model.enabled,
+          efforts: normalizeAssistantModelEfforts(model.efforts),
+          ...(contextLimit !== null ? { contextLimit } : {})
+        };
+      })
       .filter((model) => model.id),
     ...(draft.keyTouched ? { apiKey: draft.apiKey.trim() || null } : {})
   };
@@ -275,10 +280,14 @@ const DEFAULT_EFFORT_VALUES = ASSISTANT_DEFAULT_EFFORTS as readonly string[];
 
 function ModelEffortsPanel({
   efforts,
-  onChange
+  contextLimit,
+  onChange,
+  onContextLimitChange
 }: {
   efforts: string[];
+  contextLimit: number | null;
   onChange: (efforts: string[]) => void;
+  onContextLimitChange: (contextLimit: number | null) => void;
 }) {
   const [custom, setCustom] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
@@ -299,6 +308,29 @@ function ModelEffortsPanel({
   };
   return (
     <div className="assistant-model-efforts">
+      <div className="assistant-model-context-limit">
+        <div className="assistant-model-efforts-head">
+          <span>上下文上限</span>
+          <span>留空时使用提供商元数据, 未知模型默认 200k</span>
+        </div>
+        <div className="assistant-model-context-input">
+          <input
+            className="input"
+            type="number"
+            min={1}
+            step={1000}
+            value={contextLimit ?? ''}
+            placeholder="自动"
+            onChange={(event) =>
+              onContextLimitChange(
+                normalizeAssistantModelContextLimit(event.target.value)
+              )
+            }
+          />
+          <span>tokens</span>
+        </div>
+      </div>
+      <div className="assistant-model-options-divider" />
       <div className="assistant-model-efforts-head">
         <span>允许的思考强度</span>
         <span>选中的值会原样写入请求</span>
@@ -504,7 +536,7 @@ function ModelListEditor({
   needsKey: boolean;
   hasStoredKey: boolean;
 }) {
-  const [openEfforts, setOpenEfforts] = useState<number | null>(null);
+  const [openOptions, setOpenOptions] = useState<number | null>(null);
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [fetched, setFetched] = useState<AssistantRemoteModel[] | null>(null);
@@ -554,7 +586,7 @@ function ModelListEditor({
       <div className="assistant-model-editor-head">
         <span>启用</span>
         <span>模型 ID</span>
-        <span>强度</span>
+        <span>设置</span>
         <span />
       </div>
       {models.length === 0 && (
@@ -596,15 +628,17 @@ function ModelListEditor({
             <button
               type="button"
               className={`assistant-model-effort-toggle${
-                model.efforts.length > 0 ? ' has-efforts' : ''
+                model.efforts.length > 0 || model.contextLimit
+                  ? ' has-efforts'
+                  : ''
               }`}
-              title="设置思考强度"
-              aria-expanded={openEfforts === index}
+              title="设置上下文上限和思考强度"
+              aria-expanded={openOptions === index}
               onClick={() =>
-                setOpenEfforts((current) => (current === index ? null : index))
+                setOpenOptions((current) => (current === index ? null : index))
               }
             >
-              {openEfforts === index ? (
+              {openOptions === index ? (
                 <ChevronDown size={12} />
               ) : (
                 <ChevronRight size={12} />
@@ -621,13 +655,23 @@ function ModelListEditor({
               <Trash2 size={13} />
             </button>
           </div>
-          {openEfforts === index && (
+          {openOptions === index && (
             <ModelEffortsPanel
               efforts={model.efforts}
+              contextLimit={model.contextLimit ?? null}
               onChange={(efforts) =>
                 onChange(
                   models.map((item, itemIndex) =>
                     itemIndex === index ? { ...item, efforts } : item
+                  )
+                )
+              }
+              onContextLimitChange={(contextLimit) =>
+                onChange(
+                  models.map((item, itemIndex) =>
+                    itemIndex === index
+                      ? { ...item, contextLimit: contextLimit ?? undefined }
+                      : item
                   )
                 )
               }

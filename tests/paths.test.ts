@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   normalizeWorldPath,
+  relativeInsideDirectory,
   resolveWithin,
   toPosixPath,
   validateEntryName
@@ -35,5 +36,16 @@ describe('paths', () => {
     expect(validateEntryName('CON')).toBeTruthy();
     expect(validateEntryName('name.')).toBeTruthy();
     expect(validateEntryName(' name')).toBeTruthy();
+  });
+
+  it('finds files inside a workspace directory', () => {
+    expect(relativeInsideDirectory('C:\\World', 'c:/World/角色/档案.md')).toBe(
+      '角色/档案.md'
+    );
+    expect(relativeInsideDirectory('/world', '/world/角色/档案.md')).toBe(
+      '角色/档案.md'
+    );
+    expect(relativeInsideDirectory('C:\\World', 'C:\\Other\\档案.md')).toBeNull();
+    expect(relativeInsideDirectory('/world', '/worldly/档案.md')).toBeNull();
   });
 });

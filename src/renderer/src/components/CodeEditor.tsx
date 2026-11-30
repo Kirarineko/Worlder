@@ -27,6 +27,7 @@ interface Props {
   onCursor?: (line: number, column: number) => void;
   onSave?: () => void;
   onBlur?: () => void;
+  readOnly?: boolean;
   fontSize?: number;
   lineHeight?: number;
   lineOffset?: number;
@@ -124,6 +125,7 @@ export function CodeEditor({
   onCursor,
   onSave,
   onBlur,
+  readOnly = false,
   fontSize = 14,
   lineHeight = 1.7,
   lineOffset = 0
@@ -204,6 +206,9 @@ export function CodeEditor({
     if (placeholderText) {
       extensions.push(placeholder(placeholderText));
     }
+    if (readOnly) {
+      extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));
+    }
     extensions.push(oneDark, editorTheme);
 
     const state = EditorState.create({ doc: value, extensions });
@@ -219,7 +224,7 @@ export function CodeEditor({
     };
     // Editor is recreated when the document or language changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, lineOffset]);
+  }, [language, lineOffset, readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;
