@@ -5925,7 +5925,7 @@ select.input option:checked {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--surface-deepest);
+  background: var(--surface-mid);
   border-left: 1px solid var(--border);
   z-index: 4;
   overflow: hidden;
@@ -5965,6 +5965,7 @@ select.input option:checked {
   gap: 6px;
   padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-deepest);
 }
 
 .assistant-heading {
@@ -6804,14 +6805,14 @@ select.input option:checked {
 .assistant-composer-wrap {
   flex: 0 0 auto;
   padding: 8px 12px 9px;
-  background: var(--surface-deepest);
+  background: var(--surface-mid);
 }
 
 .assistant-composer {
   position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--surface-mid);
+  background: var(--surface-light);
   transition: border-color 200ms ease-out;
   overflow: visible;
 }
@@ -6848,7 +6849,7 @@ select.input option:checked {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px 6px 12px;
+  padding: 4px 4px 4px 12px;
 }
 
 .assistant-composer-footer .assistant-context {
@@ -6881,15 +6882,17 @@ select.input option:checked {
   position: relative;
   display: grid;
   place-items: center;
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: transparent;
   color: var(--text-faint);
   cursor: pointer;
+  margin-left: -7px;
+  margin-bottom: -2px;
   transition:
     color 160ms ease-out,
     background-color 160ms ease-out;
@@ -7848,9 +7851,10 @@ select.input option:checked {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: 'Songti SC', SimSun, 'Noto Serif SC', 'Source Han Serif SC', serif;
   font-size: 14px;
   line-height: 1.25;
+  margin-bottom: 0px;
+  margin-left: -3px;
 }
 
 .assistant-model-trigger-effort {
@@ -8044,15 +8048,16 @@ select.input option:checked {
 }
 
 .assistant-send {
-  width: 28px;
-  height: 28px;
+  width: 26.5px;
+  height: 26.5px;
   display: grid;
   place-items: center;
   border-radius: 8px;
   background: var(--accent);
   color: #fff;
-  flex: 0 0 28px;
+  flex: 0 0 26.5px;
   transition: background-color 200ms ease-out, opacity 200ms ease-out;
+  margin-right: 2px;
 }
 
 .assistant-send:hover:not(:disabled) {
@@ -9069,7 +9074,6 @@ select.input option:checked {
     width: min(388px, 92vw) !important;
     max-width: 92vw;
     border-left: 1px solid var(--border);
-    box-shadow: var(--shadow-panel);
   }
   .assistant-resizer {
     display: none;
