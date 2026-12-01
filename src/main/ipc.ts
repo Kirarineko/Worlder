@@ -32,6 +32,7 @@ import type {
   UpdateMapOrganizationInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
+import { detectGit } from './git';
 import { describeAttachment, readAttachmentFile } from './assistant/attachments';
 import type { AssistantService } from './assistant/service';
 import { SettingsService } from './settings';
@@ -39,6 +40,7 @@ import type { Workspace } from './workspace';
 
 interface IpcState {
   gitVersion: string | null;
+  gitExecutable: string;
   lastWorldError: string | null;
 }
 
@@ -250,6 +252,7 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
       recentWorlds: settings.recentWorlds(),
       preferences: settings.preferences(),
       gitVersion: state.gitVersion,
+      gitExecutable: state.gitExecutable,
       versions: {
         app: app.getVersion(),
         electron: process.versions.electron ?? '',
@@ -636,6 +639,29 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
     return settings.updatePreferences(value as PreferencesPatch);
   });
 
+  register(IPC.windowMinimize, () => {
+    focusWindow()?.minimize();
+  });
+
+  register(IPC.windowToggleMaximize, () => {
+    const win = focusWindow();
+    if (!win) {
+      return false;
+    }
+    if (win.isMaximized()) {
+      win.unmaximize();
+    } else {
+      win.maximize();
+    }
+    return win.isMaximized();
+  });
+
+  register(IPC.windowClose, () => {
+    focusWindow()?.close();
+  });
+
+  register(IPC.windowIsMaximized, () => focusWindow()?.isMaximized() ?? false);
+
   register(IPC.assistantSettings, () => assistant.settingsView());
 
   register(IPC.assistantUpdateSettings, (input) => {
@@ -815,6 +841,26 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
   register(IPC.gitSetIdentity, async (name, email) =>
     workspace.git.setIdentity(requireString(name, 'name'), requireString(email, 'email'))
   );
+  register(IPC.gitSetExecutable, async (value) => {
+    const executable = requireString(value, 'executable').trim().slice(0, 1000);
+    const resolved = await detectGit(executable);
+    settings.updatePreferences({ git: { executable } });
+    state.gitVersion = resolved.version;
+    state.gitExecutable = resolved.executable;
+    return { version: resolved.version, executable: resolved.executable };
+  });
+  register(IPC.gitPickExecutable, async () => {
+    const win = focusWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择 Git 可执行文件',
+      buttonLabel: '使用',
+      properties: ['openFile']
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  });
 }
 
 export function logStartupError(error: unknown): void {

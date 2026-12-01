@@ -24,6 +24,7 @@ import { shouldSurfaceHostLogError } from './log-filter';
 import { collectMessageHistory } from './message-history';
 import { createPermissionPlugin } from './permission-plugin';
 import { accessModeRules, permissionDecisionNotice } from './permissions';
+import { createWorlderPromptPlugin, withWorlderAgentConfig } from './prompt-plugin';
 import type {
   HostInitPayload,
   HostMessage,
@@ -1084,13 +1085,15 @@ async function initialize(payload: HostInitPayload): Promise<AssistantModelRef |
   );
   const agentsFiles = await discoverAgentsFiles(worldRoot);
   const permissionPlugin = createPermissionPlugin(() => accessMode);
+  const agents = withWorlderAgentConfig(payload.config.agents);
   openCode = await sdk.OpenCode.create({
     database: { path: payload.databasePath },
-    plugins: [permissionPlugin],
+    plugins: [permissionPlugin, createWorlderPromptPlugin()],
     config: {
       project: false,
       content: JSON.stringify({
         ...payload.config,
+        agents,
         ...(agentsFiles.length > 0 ? { instructions: agentsFiles } : {})
       })
     },
@@ -1301,6 +1304,14 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
         throw new Error('消息不能为空');
       }
       await applyAccessMode(request.sessionID);
+      try {
+        await ensureSessionTitle(
+          request.sessionID,
+          text || files[0]?.name || skills[0]?.id || ''
+        );
+      } catch {
+        // Title generation is optional.
+      }
       const inbox = await host.sessions.prompt({
         sessionID: request.sessionID,
         text,
@@ -1333,14 +1344,6 @@ async function handleRequest(request: HostRequest): Promise<unknown> {
         }
       });
       sendEvent({ type: 'busy', sessionID: request.sessionID, busy: true });
-      try {
-        await ensureSessionTitle(
-          request.sessionID,
-          text || files[0]?.name || skills[0]?.id || ''
-        );
-      } catch {
-        // Title generation is optional.
-      }
       scheduleSnapshot(request.sessionID, 60);
       scheduleSessionsRefresh();
       return null;

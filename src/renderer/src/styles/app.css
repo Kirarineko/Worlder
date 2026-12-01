@@ -136,8 +136,60 @@ a {
   padding-right: 140px;
 }
 
+.platform-linux .titlebar {
+  padding-right: 140px;
+}
+
 .platform-darwin .titlebar {
   padding-left: 84px;
+}
+
+.window-controls {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+
+.window-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 100%;
+  color: #f2f2f4;
+  cursor: default;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.1s ease;
+}
+
+.window-control:hover {
+  background: rgba(255, 255, 255, 0.0605);
+}
+
+.window-control:active {
+  background: rgba(255, 255, 255, 0.0419);
+}
+
+.window-control.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.window-control.close:active {
+  background: #b22a1e;
+}
+
+.window-control:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, 0.0605);
+}
+
+.window-control svg {
+  pointer-events: none;
+  shape-rendering: crispEdges;
 }
 
 .titlebar-left {
@@ -9064,21 +9116,6 @@ select.input option:checked {
 }
 
 /* Responsive */
-
-@media (max-width: 1180px) {
-  .assistant-sidebar {
-    position: fixed;
-    top: var(--titlebar-height);
-    right: 0;
-    bottom: var(--statusbar-height);
-    width: min(388px, 92vw) !important;
-    max-width: 92vw;
-    border-left: 1px solid var(--border);
-  }
-  .assistant-resizer {
-    display: none;
-  }
-}
 
 @media (max-width: 1080px) {
   .home-inner {

@@ -1,6 +1,7 @@
 import type {
   AppPreferences,
   EditorPreferences,
+  GitPreferences,
   LayoutPreferences,
   PreferencesPatch
 } from './types';
@@ -15,9 +16,14 @@ export const DEFAULT_LAYOUT_PREFERENCES: LayoutPreferences = {
   assistantWidth: 380
 };
 
+export const DEFAULT_GIT_PREFERENCES: GitPreferences = {
+  executable: ''
+};
+
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   editor: DEFAULT_EDITOR_PREFERENCES,
-  layout: DEFAULT_LAYOUT_PREFERENCES
+  layout: DEFAULT_LAYOUT_PREFERENCES,
+  git: DEFAULT_GIT_PREFERENCES
 };
 
 export function normalizeEditorPreferences(
@@ -50,11 +56,22 @@ export function normalizeLayoutPreferences(
   };
 }
 
+export function normalizeGitPreferences(
+  value: Partial<GitPreferences> | null | undefined
+): GitPreferences {
+  const executable =
+    typeof value?.executable === 'string' ? value.executable.trim() : '';
+  return {
+    executable: executable.slice(0, 1000)
+  };
+}
+
 export function normalizeAppPreferences(value: unknown): AppPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {
       editor: { ...DEFAULT_EDITOR_PREFERENCES },
-      layout: { ...DEFAULT_LAYOUT_PREFERENCES }
+      layout: { ...DEFAULT_LAYOUT_PREFERENCES },
+      git: { ...DEFAULT_GIT_PREFERENCES }
     };
   }
   const raw = value as Record<string, unknown>;
@@ -66,9 +83,14 @@ export function normalizeAppPreferences(value: unknown): AppPreferences {
     raw.layout && typeof raw.layout === 'object' && !Array.isArray(raw.layout)
       ? (raw.layout as Partial<LayoutPreferences>)
       : undefined;
+  const git =
+    raw.git && typeof raw.git === 'object' && !Array.isArray(raw.git)
+      ? (raw.git as Partial<GitPreferences>)
+      : undefined;
   return {
     editor: normalizeEditorPreferences(editor),
-    layout: normalizeLayoutPreferences(layout)
+    layout: normalizeLayoutPreferences(layout),
+    git: normalizeGitPreferences(git)
   };
 }
 
@@ -84,6 +106,10 @@ export function mergeAppPreferences(
     layout: normalizeLayoutPreferences({
       ...current.layout,
       ...(patch?.layout ?? {})
+    }),
+    git: normalizeGitPreferences({
+      ...current.git,
+      ...(patch?.git ?? {})
     })
   };
 }

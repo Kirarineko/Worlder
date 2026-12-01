@@ -594,14 +594,29 @@ export interface LayoutPreferences {
   assistantWidth: number;
 }
 
+export interface GitPreferences {
+  executable: string;
+}
+
 export interface AppPreferences {
   editor: EditorPreferences;
   layout: LayoutPreferences;
+  git: GitPreferences;
 }
 
 export interface PreferencesPatch {
   editor?: Partial<EditorPreferences>;
   layout?: Partial<LayoutPreferences>;
+  git?: Partial<GitPreferences>;
+}
+
+export interface GitRuntimeInfo {
+  version: string | null;
+  executable: string;
+}
+
+export interface WindowState {
+  maximized: boolean;
 }
 
 export interface AppVersions {
@@ -616,6 +631,7 @@ export interface Bootstrap {
   recentWorlds: RecentWorld[];
   preferences: AppPreferences;
   gitVersion: string | null;
+  gitExecutable: string;
   versions: AppVersions;
   platform: string;
   lastWorldError: string | null;

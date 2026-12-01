@@ -16,6 +16,7 @@ import type {
   GitBranch,
   GitCommit,
   GitIdentity,
+  GitRuntimeInfo,
   GitStatusData,
   HistorySnapshot,
   MapDetail,
@@ -121,6 +122,8 @@ export function useWorkspace() {
   const [world, setWorld] = useState<WorldInfo | null>(null);
   const [recent, setRecent] = useState<RecentWorld[]>([]);
   const [gitVersion, setGitVersion] = useState<string | null>(null);
+  const [gitExecutable, setGitExecutable] = useState('git');
+  const [gitExecutablePreference, setGitExecutablePreference] = useState('');
   const [versions, setVersions] = useState<AppVersions | null>(null);
   const [platform, setPlatform] = useState<string>('win32');
   const [welcomeError, setWelcomeError] = useState<string | null>(null);
@@ -317,6 +320,8 @@ export function useWorkspace() {
         setBoot(data);
         setRecent(data.recentWorlds);
         setGitVersion(data.gitVersion);
+        setGitExecutable(data.gitExecutable);
+        setGitExecutablePreference(data.preferences.git.executable);
         setVersions(data.versions);
         setPlatform(data.platform);
         if (data.world) {
@@ -2420,6 +2425,26 @@ export function useWorkspace() {
     [pushToast]
   );
 
+  const setGitExecutableAction = useCallback(
+    async (executable: string): Promise<GitRuntimeInfo> => {
+      const value = executable.trim();
+      const info = await window.worlder.gitSetExecutable(value);
+      setGitVersion(info.version);
+      setGitExecutable(info.executable);
+      setGitExecutablePreference(value);
+      if (info.version) {
+        pushToast(`Git 已切换为 ${info.executable}`, 'success');
+        if (worldRef.current) {
+          void refreshGitRef.current();
+        }
+      } else {
+        pushToast('没有检测到 Git, 请检查路径', 'error');
+      }
+      return info;
+    },
+    [pushToast]
+  );
+
   const openDiffForChange = useCallback(
     (path: string, staged: boolean) => {
       void openFileDiff(path, staged);
@@ -2437,6 +2462,8 @@ export function useWorkspace() {
     world,
     recent,
     gitVersion,
+    gitExecutable,
+    gitExecutablePreference,
     versions,
     platform,
     welcomeError,
@@ -2569,6 +2596,7 @@ export function useWorkspace() {
     checkoutBranch,
     initializeGit,
     setGitIdentity: setGitIdentityAction,
+    setGitExecutable: setGitExecutableAction,
     refreshGit,
     refreshWorldInfo,
     openFileDiff,

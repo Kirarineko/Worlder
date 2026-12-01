@@ -12,7 +12,13 @@ import {
   Save,
   Type
 } from 'lucide-react';
-import type { AppVersions, GitIdentity, GitStatusData, WorldInfo } from '@shared/types';
+import type {
+  AppVersions,
+  GitIdentity,
+  GitRuntimeInfo,
+  GitStatusData,
+  WorldInfo
+} from '@shared/types';
 import { DEFAULT_CREATURE_LEVELS } from '@shared/creatures';
 import { AssistantSettingsPanel } from './AssistantSettingsPanel';
 
@@ -21,6 +27,8 @@ interface Props {
   versions: AppVersions | null;
   platform: string;
   gitVersion: string | null;
+  gitExecutable: string;
+  gitExecutablePreference: string;
   gitStatus: GitStatusData | null;
   identity: GitIdentity | null;
   onUpdateWorldTitle: (title: string) => Promise<boolean>;
@@ -32,6 +40,7 @@ interface Props {
   onOpenGit: () => void;
   onInitGit: () => Promise<boolean>;
   onSetIdentity: (name: string, email: string) => Promise<boolean>;
+  onSetGitExecutable: (executable: string) => Promise<GitRuntimeInfo>;
   editorFontSize: number;
   editorLineHeight: number;
   onEditorFontSizeChange: (value: number) => void;
@@ -44,6 +53,8 @@ export function SettingsView({
   versions,
   platform,
   gitVersion,
+  gitExecutable,
+  gitExecutablePreference,
   gitStatus,
   identity,
   onUpdateWorldTitle,
@@ -55,6 +66,7 @@ export function SettingsView({
   onOpenGit,
   onInitGit,
   onSetIdentity,
+  onSetGitExecutable,
   editorFontSize,
   editorLineHeight,
   onEditorFontSizeChange,
@@ -71,6 +83,8 @@ export function SettingsView({
   const [savingLevels, setSavingLevels] = useState<string | null>(null);
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [initializing, setInitializing] = useState(false);
+  const [gitPath, setGitPath] = useState(gitExecutablePreference);
+  const [savingGitPath, setSavingGitPath] = useState(false);
 
   useEffect(() => {
     setTitle(world.title);
@@ -99,6 +113,29 @@ export function SettingsView({
     setName(identity?.name ?? '');
     setEmail(identity?.email ?? '');
   }, [identity]);
+
+  useEffect(() => {
+    setGitPath(gitExecutablePreference);
+  }, [gitExecutablePreference]);
+
+  const saveGitPath = (value: string) => {
+    setSavingGitPath(true);
+    void onSetGitExecutable(value)
+      .then(() => setGitPath(value.trim()))
+      .catch(() => undefined)
+      .finally(() => setSavingGitPath(false));
+  };
+
+  const pickGitPath = () => {
+    void window.worlder
+      .gitPickExecutable()
+      .then((path) => {
+        if (path) {
+          saveGitPath(path);
+        }
+      })
+      .catch(() => undefined);
+  };
 
   const isRepo = Boolean(gitStatus?.isRepo);
 
@@ -381,6 +418,57 @@ export function SettingsView({
           </div>
           <div className="field-row">
             <div className="field-label-block">
+              <span className="field-label">Git 路径</span>
+              <span className="field-hint">留空时自动检测 PATH 和常见安装位置</span>
+            </div>
+            <div className="field-control">
+              <input
+                className="input"
+                value={gitPath}
+                placeholder="自动检测"
+                spellCheck={false}
+                onChange={(event) => setGitPath(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !savingGitPath) {
+                    saveGitPath(gitPath);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="button"
+                disabled={savingGitPath}
+                onClick={pickGitPath}
+              >
+                <FolderOpen size={13} />
+                选择
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={
+                  savingGitPath || gitPath.trim() === gitExecutablePreference.trim()
+                }
+                onClick={() => saveGitPath(gitPath)}
+              >
+                {savingGitPath ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
+                保存
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">可执行文件</span>
+              <span className="field-hint">当前实际调用的 Git</span>
+            </div>
+            <div className="field-control">
+              <code className="path-box" title={gitExecutable}>
+                {gitExecutable}
+              </code>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
               <span className="field-label">状态</span>
               <span className="field-hint">{gitVersion ?? '没有检测到 Git'}</span>
             </div>
@@ -407,7 +495,7 @@ export function SettingsView({
                   </button>
                 </>
               ) : (
-                <span className="muted">没有检测到 Git. 安装 Git 后重启应用.</span>
+                <span className="muted">没有检测到 Git. 可在上方指定 Git 可执行文件路径.</span>
               )}
             </div>
           </div>

@@ -38,6 +38,7 @@ import type {
   GitCommitResult,
   GitDiff,
   GitIdentity,
+  GitRuntimeInfo,
   GitStatusData,
   HistorySnapshot,
   MapDetail,
@@ -55,7 +56,8 @@ import type {
   WorldChangeEvent,
   WorldInfo,
   AppPreferences,
-  PreferencesPatch
+  PreferencesPatch,
+  WindowState
 } from './types';
 
 export interface WorlderApi {
@@ -165,10 +167,17 @@ export interface WorlderApi {
   gitInit(): Promise<GitStatusData>;
   gitIdentity(): Promise<GitIdentity>;
   gitSetIdentity(name: string, email: string): Promise<GitIdentity>;
+  gitSetExecutable(executable: string): Promise<GitRuntimeInfo>;
+  gitPickExecutable(): Promise<string | null>;
+  windowMinimize(): Promise<void>;
+  windowToggleMaximize(): Promise<boolean>;
+  windowClose(): Promise<void>;
+  windowIsMaximized(): Promise<boolean>;
   onWorldChanged(listener: (event: WorldChangeEvent) => void): () => void;
   onGitChanged(listener: () => void): () => void;
   onBeforeClose(listener: () => void): () => void;
   onAssistantEvent(listener: (event: AssistantEvent) => void): () => void;
+  onWindowState(listener: (state: WindowState) => void): () => void;
   closeReady(): void;
 }
 

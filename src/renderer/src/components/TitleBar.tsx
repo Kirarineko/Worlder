@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ChevronRight, GitBranch, Search, Settings, Sparkles } from 'lucide-react';
 import type { OpenTab, Panel } from '../state/types';
 import type { WorldInfo } from '@shared/types';
@@ -7,6 +8,7 @@ interface Props {
   activeTab: OpenTab | null;
   activeSectionTitle: string | null;
   panel: Panel;
+  platform: string;
   onToggleHome: () => void;
   onOpenSearch: () => void;
   onOpenGit: () => void;
@@ -15,11 +17,98 @@ interface Props {
   onToggleAssistant: () => void;
 }
 
+function WindowControls() {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void window.worlder
+      .windowIsMaximized()
+      .then((value) => {
+        if (alive) {
+          setMaximized(value);
+        }
+      })
+      .catch(() => undefined);
+    const off = window.worlder.onWindowState((state) => setMaximized(state.maximized));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+
+  return (
+    <div className="window-controls no-drag">
+      <button
+        type="button"
+        className="window-control"
+        title="最小化"
+        aria-label="最小化"
+        onClick={() => {
+          void window.worlder.windowMinimize().catch(() => undefined);
+        }}
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path d="M0.5 5h9" stroke="currentColor" strokeWidth="1" fill="none" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="window-control"
+        title={maximized ? '还原' : '最大化'}
+        aria-label={maximized ? '还原' : '最大化'}
+        onClick={() => {
+          void window.worlder.windowToggleMaximize().catch(() => undefined);
+        }}
+      >
+        {maximized ? (
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+            <path
+              d="M2.5 2.5v-2h7v7h-2M0.5 2.5h7v7h-7z"
+              stroke="currentColor"
+              strokeWidth="1"
+              fill="none"
+            />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+            <path
+              d="M0.5 0.5h9v9h-9z"
+              stroke="currentColor"
+              strokeWidth="1"
+              fill="none"
+            />
+          </svg>
+        )}
+      </button>
+      <button
+        type="button"
+        className="window-control close"
+        title="关闭"
+        aria-label="关闭"
+        onClick={() => {
+          void window.worlder.windowClose().catch(() => undefined);
+        }}
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path
+            d="M0.5 0.5l9 9M9.5 0.5l-9 9"
+            stroke="currentColor"
+            strokeWidth="1"
+            fill="none"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export function TitleBar({
   world,
   activeTab,
   activeSectionTitle,
   panel,
+  platform,
   onToggleHome,
   onOpenSearch,
   onOpenGit,
@@ -99,6 +188,7 @@ export function TitleBar({
           <Settings size={16} />
         </button>
       </div>
+      {platform === 'linux' && <WindowControls />}
     </header>
   );
 }

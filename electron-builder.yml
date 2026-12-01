@@ -1,0 +1,41 @@
+appId: com.worlder.app
+productName: Worlder
+copyright: Copyright Worlder contributors
+
+directories:
+  output: dist
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
+
+asar: false
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Worlder-${version}-setup-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Worlder
+
+linux:
+  target:
+    - AppImage
+    - deb
+    - rpm
+  category: Office
+  executableName: worlder
+  artifactName: Worlder-${version}-${arch}.${ext}
+  maintainer: Worlder contributors <worlder@users.noreply.github.com>

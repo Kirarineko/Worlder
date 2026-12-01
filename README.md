@@ -15,17 +15,17 @@
 - **编辑**: Markdown 原文和预览, YAML 属性面板, 自动保存, 多标签页.
 - **搜索**: 跨板块全文搜索, 点击结果跳到对应行.
 - **Git**: 状态, 暂存, 提交, Amend, 文件 diff, 提交 diff, 分支创建与切换, 树状提交图.
-- **设置**: 世界标题, 板块显示名, 生物分类层级名, Git 身份, 编辑器字号与行距, AI 提供商和默认模型, 版本信息.
-- **AI 助手**: 右侧栏对话, 流式输出, 会话历史, 模型切换, 工具调用卡片, 权限确认, 对话回滚; 支持 AGENTS.md 注入, Skills, Build/Plan 模式, 文件和图片附件, 工作区外路径确认, shell 命令确认, 完全访问模式和危险命令拦截; 附件以气泡展示, 图片支持缩略图和全图预览, 文件可在编辑区打开, 世界外文件以只读方式预览; 输入框显示上下文占用环, 可查看当前 token 占用并手动压缩上下文; 压缩后保留完整聊天历史并插入压缩分割线, 等待首个回复时显示折叠的思考占位卡; 支持 DeepSeek, Moonshot, 阿里云百炼, OpenAI, Anthropic, Gemini, OpenAI 兼容接口, Ollama, LM Studio 和手动设置; 模型列表可增删和启用, 每个模型可配置上下文上限和 reasoning effort; API Key 由主进程使用系统安全存储保存, 系统没有安全存储时会明文保存并提示.
+- **设置**: 世界标题, 板块显示名, 生物分类层级名, Git 身份与 Git 可执行文件路径, 编辑器字号与行距, AI 提供商和默认模型, 版本信息.
+- **AI 助手**: 右侧栏对话, 流式输出, 会话历史, 模型切换, 工具调用卡片, 权限确认, 对话回滚; 支持 AGENTS.md 注入, Skills, Build/Plan 模式, 文件和图片附件, 工作区外路径确认, shell 命令确认, 完全访问模式和危险命令拦截; 附件以气泡展示, 图片支持缩略图和全图预览, 文件可在编辑区打开, 世界外文件以只读方式预览; 输入框显示上下文占用环, 可查看当前 token 占用并手动压缩上下文; 压缩后保留完整聊天历史并插入压缩分割线, 等待首个回复时显示折叠的思考占位卡; 支持 DeepSeek, Moonshot, 阿里云百炼, OpenAI, Anthropic, Gemini, OpenAI 兼容接口, Ollama, LM Studio 和手动设置; 系统提示词按 provider 选择, 内置世界目录和文档规则; 模型列表可增删和启用, 每个模型可配置上下文上限和 reasoning effort; API Key 由主进程使用系统安全存储保存, 系统没有安全存储时会明文保存并提示.
 
 ## 尚未实现
 
 - 角色和城市的属性编辑建议, 头像上传与性别符号清洗.
 - 地图大图分块, 底图替换, 区域绘制, 导入导出和 Git LFS.
-- AI 文件级检查点和回滚, 系统提示词编辑, 权限规则编辑, 当前文档和选区上下文, World Operations 检索, 地图编辑提案, 项目插件信任.
+- AI 文件级检查点和回滚, 系统提示词编辑界面, 权限规则编辑, 当前文档和选区上下文, World Operations 检索, 地图编辑提案, 项目插件信任.
 - Git 远程操作, 冲突解决 UI, LFS 管理.
 - 文件树多选.
-- 安装包, 自动更新和发布流程.
+- 代码签名, 应用图标, 自动更新和正式发布流程.
 
 ## 技术栈
 
@@ -54,12 +54,18 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm start
+pnpm run dist:win
+pnpm run dist:linux
 ```
 
 - `pnpm dev` 启动 Electron 和渲染进程开发服务器.
 - `pnpm build` 输出到 `out/`.
 - `pnpm test` 运行 Vitest.
 - `pnpm typecheck` 分别检查主进程和渲染进程.
+- `pnpm run dist:win` 生成 Windows NSIS 安装包, `pnpm run dist:linux` 生成 AppImage, deb 和 rpm.
+- 推送 `v*` 标签或手动触发 GitHub Actions 的 `Package` 工作流, 会在 Windows 和 Linux 上构建安装包并上传为 artifact.
+- 本地生成 Linux 包时, 若项目还没有远程仓库, 需要额外传入 `-c.extraMetadata.homepage=https://github.com/<owner>/<repo>`; GitHub Actions 会自动使用当前仓库地址.
+- 安装包暂未启用 asar, 以便 AI 运行时直接使用原生可执行文件; 代码签名和应用图标尚未配置.
 
 ## 仓库结构
 
@@ -82,7 +88,7 @@ pnpm start
 
 ## 数据
 
-Worlder 不维护私有云数据. 世界数据保留在用户选择的目录中, 由 Git 记录历史. 应用设置集中在 Electron userData 目录的 `settings.json`, 包括最近世界, 编辑器字号和行距, 资源管理器宽度, 以及每个世界的最近文件列表.
+Worlder 不维护私有云数据. 世界数据保留在用户选择的目录中, 由 Git 记录历史. 应用设置集中在 Electron userData 目录的 `settings.json`, 包括最近世界, 编辑器字号和行距, 资源管理器宽度, Git 可执行文件路径, 以及每个世界的最近文件列表.
 
 默认世界结构:
 

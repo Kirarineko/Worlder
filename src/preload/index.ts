@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { AssistantEvent } from '../shared/assistant';
 import type { WorlderApi } from '../shared/api';
 import { IPC } from '../shared/ipc';
-import type { AppResult } from '../shared/types';
+import type { AppResult, WindowState } from '../shared/types';
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, ...args)) as AppResult<T>;
@@ -120,6 +120,12 @@ const api: WorlderApi = {
   gitInit: () => invoke(IPC.gitInit),
   gitIdentity: () => invoke(IPC.gitIdentity),
   gitSetIdentity: (name, email) => invoke(IPC.gitSetIdentity, name, email),
+  gitSetExecutable: (executable) => invoke(IPC.gitSetExecutable, executable),
+  gitPickExecutable: () => invoke(IPC.gitPickExecutable),
+  windowMinimize: () => invoke(IPC.windowMinimize),
+  windowToggleMaximize: () => invoke(IPC.windowToggleMaximize),
+  windowClose: () => invoke(IPC.windowClose),
+  windowIsMaximized: () => invoke(IPC.windowIsMaximized),
   onWorldChanged: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) =>
       listener(event);
@@ -141,6 +147,12 @@ const api: WorlderApi = {
       listener(payload);
     ipcRenderer.on(IPC.eventAssistant, handler);
     return () => ipcRenderer.removeListener(IPC.eventAssistant, handler);
+  },
+  onWindowState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: WindowState) =>
+      listener(payload);
+    ipcRenderer.on(IPC.eventWindowState, handler);
+    return () => ipcRenderer.removeListener(IPC.eventWindowState, handler);
   },
   closeReady: () => {
     ipcRenderer.send(IPC.closeReady);

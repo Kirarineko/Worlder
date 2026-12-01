@@ -53,7 +53,8 @@ function emptySettings(): SettingsData {
     recentWorlds: [],
     preferences: {
       editor: { ...DEFAULT_APP_PREFERENCES.editor },
-      layout: { ...DEFAULT_APP_PREFERENCES.layout }
+      layout: { ...DEFAULT_APP_PREFERENCES.layout },
+      git: { ...DEFAULT_APP_PREFERENCES.git }
     },
     recentFiles: {},
     assistant: { providers: [], defaultModel: null, accessMode: 'standard' }

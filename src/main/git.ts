@@ -33,6 +33,71 @@ interface GitOptions {
   readOnly?: boolean;
 }
 
+let gitExecutable = 'git';
+
+export function setGitExecutable(executable: string): void {
+  const value = executable.trim();
+  gitExecutable = value || 'git';
+}
+
+function gitCandidates(): string[] {
+  const candidates = ['git'];
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA;
+    candidates.push(
+      'C:\\Program Files\\Git\\cmd\\git.exe',
+      'C:\\Program Files (x86)\\Git\\cmd\\git.exe'
+    );
+    if (localAppData) {
+      candidates.push(join(localAppData, 'Programs', 'Git', 'cmd', 'git.exe'));
+    }
+  } else {
+    candidates.push(
+      '/opt/homebrew/bin/git',
+      '/usr/local/bin/git',
+      '/usr/bin/git',
+      '/bin/git'
+    );
+  }
+  return [...new Set(candidates)];
+}
+
+function probeGit(executable: string): Promise<string | null> {
+  return new Promise<string | null>((resolve) => {
+    execFile(
+      executable,
+      ['--version'],
+      { encoding: 'utf8', windowsHide: true, timeout: 10_000 },
+      (error, stdout) => {
+        resolve(!error && stdout.trim() ? stdout.trim() : null);
+      }
+    );
+  });
+}
+
+export async function detectGit(
+  configuredExecutable: string
+): Promise<{ executable: string; version: string | null }> {
+  const configured = configuredExecutable.trim();
+  if (configured) {
+    const version = await probeGit(configured);
+    setGitExecutable(configured);
+    return { executable: configured, version };
+  }
+  for (const candidate of gitCandidates()) {
+    if (candidate !== 'git' && !existsSync(candidate)) {
+      continue;
+    }
+    const version = await probeGit(candidate);
+    if (version) {
+      setGitExecutable(candidate);
+      return { executable: candidate, version };
+    }
+  }
+  setGitExecutable('git');
+  return { executable: 'git', version: null };
+}
+
 function gitEnv(readOnly: boolean): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of [
@@ -64,7 +129,7 @@ function gitEnv(readOnly: boolean): NodeJS.ProcessEnv {
 function runGit(cwd: string, args: string[], options: GitOptions = {}): Promise<GitResult> {
   return new Promise<GitResult>((resolve) => {
     execFile(
-      'git',
+      gitExecutable,
       ['-c', 'core.quotepath=false', ...args],
       {
         cwd,
@@ -674,14 +739,6 @@ export class GitService {
     });
     return result.ok ? result.stdout.trim() : null;
   }
-}
-
-export async function gitVersion(): Promise<string | null> {
-  const result = await runGit(process.cwd(), ['--version'], {
-    allowFailure: true,
-    readOnly: true
-  });
-  return result.ok ? result.stdout.trim() : null;
 }
 
 export function isPathInsideRoot(root: string, path: string): boolean {

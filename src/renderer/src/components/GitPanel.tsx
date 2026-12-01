@@ -240,7 +240,7 @@ export function GitPanel({
             <>
               <ShieldAlert size={28} />
               <div className="git-empty-title">没有找到 Git</div>
-              <p>Worlder 使用系统 Git 管理版本历史。请先安装 Git。</p>
+              <p>Worlder 使用系统 Git 管理版本历史。请先安装 Git, 或在设置中指定 Git 可执行文件路径。</p>
             </>
           ) : (
             <>

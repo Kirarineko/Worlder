@@ -5,6 +5,7 @@ import { IPC } from '../shared/ipc';
 export function createMainWindow(): BrowserWindow {
   const isWindows = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
+  const isLinux = process.platform === 'linux';
 
   const window = new BrowserWindow({
     width: 1360,
@@ -14,7 +15,7 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#1c1c1e',
     title: 'Worlder',
-    titleBarStyle: isWindows || isMac ? 'hidden' : 'default',
+    ...(isLinux ? { frame: false } : { titleBarStyle: 'hidden' as const }),
     ...(isWindows
       ? {
           titleBarOverlay: {
@@ -43,6 +44,19 @@ export function createMainWindow(): BrowserWindow {
   window.once('ready-to-show', () => {
     window.show();
   });
+
+  const sendWindowState = () => {
+    if (!window.isDestroyed()) {
+      window.webContents.send(IPC.eventWindowState, {
+        maximized: window.isMaximized()
+      });
+    }
+  };
+  window.on('maximize', sendWindowState);
+  window.on('unmaximize', sendWindowState);
+  window.on('enter-full-screen', sendWindowState);
+  window.on('leave-full-screen', sendWindowState);
+  window.webContents.on('did-finish-load', sendWindowState);
 
   let allowClose = false;
   let waitingForClose = false;

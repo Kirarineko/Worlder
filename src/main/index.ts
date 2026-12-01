@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { app, BrowserWindow, Menu } from 'electron';
 import { AssistantService } from './assistant/service';
 import { errorMessage } from './errors';
-import { gitVersion } from './git';
+import { detectGit } from './git';
 import { registerIpc } from './ipc';
 import { registerAssetProtocol, registerAssetScheme } from './protocol';
 import { SettingsService } from './settings';
@@ -21,6 +21,7 @@ let workspace: Workspace | null = null;
 let assistant: AssistantService | null = null;
 const state = {
   gitVersion: null as string | null,
+  gitExecutable: 'git',
   lastWorldError: null as string | null
 };
 
@@ -41,8 +42,10 @@ if (!hasLock) {
     app.setAppUserModelId('com.worlder.app');
     Menu.setApplicationMenu(null);
 
-    state.gitVersion = await gitVersion();
     const settings = new SettingsService();
+    const git = await detectGit(settings.preferences().git.executable);
+    state.gitVersion = git.version;
+    state.gitExecutable = git.executable;
     workspace = new Workspace();
     assistant = new AssistantService(workspace, settings, join(__dirname, 'assistant.js'));
 

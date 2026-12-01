@@ -43,14 +43,20 @@ describe('SettingsService', () => {
     const raw = JSON.parse(
       await readFile(join(context.userData, 'settings.json'), 'utf8')
     ) as {
-      preferences: { editor: { fontSize: number; lineHeight: number }; layout: { explorerWidth: number } };
+      preferences: {
+        editor: { fontSize: number; lineHeight: number };
+        layout: { explorerWidth: number };
+        git: { executable: string };
+      };
     };
     expect(raw.preferences.editor).toEqual({ fontSize: 18, lineHeight: 2 });
     expect(raw.preferences.layout.explorerWidth).toBe(320);
+    expect(raw.preferences.git.executable).toBe('');
 
     const reopened = new SettingsService();
     expect(reopened.preferences().editor.fontSize).toBe(18);
     expect(reopened.preferences().layout.explorerWidth).toBe(320);
+    expect(reopened.preferences().git.executable).toBe('');
   });
 
   it('stores recent files per world and keeps them after restart', async () => {

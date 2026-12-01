@@ -1188,6 +1188,8 @@ export default function App() {
         versions={ws.versions}
         platform={ws.platform}
         gitVersion={ws.gitVersion}
+        gitExecutable={ws.gitExecutable}
+        gitExecutablePreference={ws.gitExecutablePreference}
         gitStatus={ws.gitStatus}
         identity={ws.gitIdentity}
         onUpdateWorldTitle={ws.updateWorldTitle}
@@ -1199,6 +1201,7 @@ export default function App() {
         onOpenGit={ws.openGit}
         onInitGit={ws.initializeGit}
         onSetIdentity={ws.setGitIdentity}
+        onSetGitExecutable={ws.setGitExecutable}
         editorFontSize={editorPreferences.fontSize}
         editorLineHeight={editorPreferences.lineHeight}
         onEditorFontSizeChange={(fontSize) => updateEditorPreferences({ fontSize })}
@@ -1452,6 +1455,7 @@ export default function App() {
         activeTab={activeTab}
         activeSectionTitle={ws.panel === 'section' ? section?.title ?? null : null}
         panel={ws.panel}
+        platform={ws.platform}
         onToggleHome={() => {
           if (world) {
             ws.toggleHome();

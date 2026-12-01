@@ -4,6 +4,7 @@ import {
   mergeAppPreferences,
   normalizeAppPreferences,
   normalizeEditorPreferences,
+  normalizeGitPreferences,
   normalizeLayoutPreferences
 } from '../src/shared/preferences';
 
@@ -29,23 +30,35 @@ describe('preferences', () => {
   it('falls back to defaults for invalid settings', () => {
     expect(normalizeAppPreferences(null)).toEqual({
       editor: DEFAULT_APP_PREFERENCES.editor,
-      layout: DEFAULT_APP_PREFERENCES.layout
+      layout: DEFAULT_APP_PREFERENCES.layout,
+      git: DEFAULT_APP_PREFERENCES.git
     });
     expect(normalizeAppPreferences({ editor: 'bad', layout: [] })).toEqual({
       editor: DEFAULT_APP_PREFERENCES.editor,
-      layout: DEFAULT_APP_PREFERENCES.layout
+      layout: DEFAULT_APP_PREFERENCES.layout,
+      git: DEFAULT_APP_PREFERENCES.git
     });
+  });
+
+  it('normalizes the git executable path', () => {
+    expect(normalizeGitPreferences({ executable: '  /usr/bin/git  ' })).toEqual({
+      executable: '/usr/bin/git'
+    });
+    expect(normalizeGitPreferences({ executable: '' })).toEqual({ executable: '' });
+    expect(normalizeGitPreferences(undefined)).toEqual({ executable: '' });
   });
 
   it('merges only known preference fields', () => {
     const next = mergeAppPreferences(DEFAULT_APP_PREFERENCES, {
       editor: { fontSize: 16 },
       layout: { explorerWidth: 320 },
+      git: { executable: 'C:/Git/cmd/git.exe' },
       unknown: true
     } as never);
     expect(next.editor.fontSize).toBe(16);
     expect(next.editor.lineHeight).toBe(1.7);
     expect(next.layout.explorerWidth).toBe(320);
+    expect(next.git.executable).toBe('C:/Git/cmd/git.exe');
     expect('unknown' in next).toBe(false);
   });
 });

@@ -39,6 +39,10 @@ export const IPC = {
   recentFiles: 'world:recent-files',
   setRecentFiles: 'world:set-recent-files',
   updatePreferences: 'app:update-preferences',
+  windowMinimize: 'window:minimize',
+  windowToggleMaximize: 'window:toggle-maximize',
+  windowClose: 'window:close',
+  windowIsMaximized: 'window:is-maximized',
   assistantSettings: 'assistant:settings',
   assistantUpdateSettings: 'assistant:update-settings',
   assistantDefaultModel: 'assistant:default-model',
@@ -86,10 +90,13 @@ export const IPC = {
   gitInit: 'git:init',
   gitIdentity: 'git:identity',
   gitSetIdentity: 'git:set-identity',
+  gitSetExecutable: 'git:set-executable',
+  gitPickExecutable: 'git:pick-executable',
   eventWorldChanged: 'event:world-changed',
   eventGitChanged: 'event:git-changed',
   eventBeforeClose: 'event:before-close',
   eventAssistant: 'event:assistant',
+  eventWindowState: 'event:window-state',
   closeReady: 'app:close-ready'
 } as const;
 

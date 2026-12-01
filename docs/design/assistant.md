@@ -1,8 +1,8 @@
 # 内置助手与 AI 配置
 
-- **状态**: 实施中; 基础助手已实现, 世界专用能力和文件级回滚待做
+- **状态**: 实施中; 基础助手和系统提示词替换已实现, 世界专用能力和文件级回滚待做
 - **日期**: 2026-11-22
-- **更新**: 2026-11-30
+- **更新**: 2026-12-01
 - **范围**: AI 配置, 右侧 Harness 栏, OpenCode V2 SDK 运行时, 权限与系统提示词
 - **相关**: [文档管理总览](document-management.md), [Git 面板](git.md), [ADR-0002](../adr/0002-ai-integration.md), [地图数据模型](map-model.md)
 
@@ -31,6 +31,7 @@
 - 上下文占用环, token 详情气泡和手动上下文压缩.
 - 压缩后保留历史并显示压缩分割线; 等待首个回复时显示折叠思考占位卡.
 - Git/gh 和 `.git` 路径拦截.
+- 系统提示词替换: 主系统 prompt 按模型选择 Worlder/provider 版本, Explore 和 Summary 使用专用 prompt, 工具说明按可用工具渲染.
 
 部分实现:
 
@@ -41,8 +42,9 @@
 
 未实现:
 
-- 系统提示词替换.
 - 当前文档, 选区, 地图视口和相关条目的上下文注入.
+- 提示词查看和编辑界面; 当前提示词随应用打包, 修改需要改源码.
+- 压缩请求的用户提示词, 标题代理和 `/init` 等命令仍使用 SDK 默认内容.
 - World Operations 检索和地图编辑提案.
 - 会话 checkpoint 和 OpenCode snapshot; 当前 `snapshots: false`.
 - 项目插件信任流程.
@@ -53,7 +55,7 @@
 - 设置页 `AI 助手` 配置. (基础已实现)
 - OpenCode SDK 运行在 utility process, 随应用分发, 用户不需要安装 OpenCode. (已实现)
 - 右侧 Harness 栏, 可以聊天, 带上下文, 显示工具调用, 审批, diff 和 subagent. (基础已实现; 当前文档上下文, subagent 专门 UI 和地图 diff 未完成)
-- 系统提示词完全替换. (未实现)
+- 系统提示词替换. (基础已实现: 主 prompt, Explore 和 Summary; 压缩用户提示词, 标题和命令仍用 SDK 默认)
 - `AGENTS.md` 默认加载. (已实现)
 - 项目插件信任提示, 未信任插件不加载. (未实现, 当前不加载项目插件)
 - World Operations 检索和地图编辑工具. (未实现)
@@ -176,44 +178,28 @@
 
 ## 系统提示词
 
-当前未实现, 仍使用 OpenCode 默认 prompt. 以下为目标方案.
+基础替换已实现. 提示词文件在 `src/main/assistant/prompts/`, 由 `src/main/assistant/prompt-plugin.ts` 通过 `?raw` 引入并随主进程打包.
 
-分两层:
+组装方式:
 
-1. `agents.<id>.system` 设置 Worlder agent 的基础 prompt. 它会替换 provider 的默认 prompt, 但项目 instructions, skills, references 仍会追加.
-2. `session.hook("context")` 在请求发出前拿到最终 system, messages 和 tools. 可以清空 `event.system` 后写入自己的 `SystemPart`.
+1. `agents.<id>.system` 为 `build`, `plan`, `general`, `compaction` 设置 Worlder 默认 prompt. 这样 SDK 内置的 provider prompt 插件会跳过这些 agent, 不会二次覆盖.
+2. `worlder.prompt` 插件在 `context`, `compaction`, `generate` 请求发出前, 按模型 ID 选择默认或 provider 版本, 替换 `event.system[0]`. GPT, GPT Astra, Claude, Kimi, Trinity 和 Meta Muse 都有对应文件.
+3. Claude 使用默认 prompt 加 `provider-anthropic-append.md`; Meta 替换 `{{MODEL_NAME}}`.
+4. Tool guidance 按 `event.tools` 中的 `shell`, `write`, `edit` 从 `01-system/tool-guidance.md` 渲染.
+5. `explore` 和 `summary` 使用各自的专用 prompt. `title` 保持 SDK 默认, 当前会话标题由 `ensureSessionTitle` 直接写入.
+6. 只替换 `event.system[0]`, 不清空 `event.system`. AGENTS.md, 环境, 日期和 Code Mode 的 instruction part 保留.
 
-完全替换示例:
+测试:
 
-```ts
-ctx.session.hook("context", (event) => {
-  event.system.length = 0
-  event.system.push({ type: "text", text: WORLDER_SYSTEM_PROMPT })
-})
-```
+- `tests/assistant-prompts.test.ts` 覆盖 provider 选择, 工具说明, agent prompt 和 hook 注册.
+- `tests/assistant-prompt-runtime.test.ts` 启动真实 SDK 和本地 OpenAI 兼容 mock 服务, 检查最终请求里的 system prompt.
 
-需要覆盖的请求:
+仍有限制:
 
-- `context`: agent loop.
-- `compaction`: 上下文压缩.
-- `generate`: 临时生成.
-- `title`: 会话标题.
-
-只改 `context` 会让压缩和标题仍使用 OpenCode 默认 prompt.
-
-`compaction` 和 `generate` 也要带上必要的 `AGENTS.md` 和上下文, 否则压缩或临时生成会丢信息.
-
-注意事项:
-
-- `event.system` 是可变数组, 但每个 part 的结构要符合 `SystemPart`.
-- `context` hook 每次模型调用都会跑, 包括工具调用后的继续.
-- 如果历史里有 system message, 需要过滤 `event.messages`.
-- 清空 `event.system` 会同时移除 `AGENTS.md` 和 `instructions.entry` 注入的上下文. 完全替换时, 必须由 Worlder 把这些内容重新加入.
-- 推荐做法: 自定义 prompt 作为主 part, `AGENTS.md` 和当前上下文作为独立 part 加回, 不要依赖清空后的自动保留.
-- 完全替换后, 工具使用说明, 环境信息, 日期和安全约束都要自己写.
-- 不同 provider 对 system prompt 的处理不同, 要做回归.
-- `event.tools` 也可以增删, 用来限制或补充工具.
-- 这是插件 API, 不需要 fork.
+- 压缩请求的用户提示词, 标题代理和 `/init` 等命令仍使用 SDK 默认内容.
+- 提示词查看和编辑界面未实现, 修改提示词需要改源码后重新构建.
+- 不同 provider 的 system prompt 行为仍需持续回归.
+- `event.messages` 中的历史 system message 暂未过滤; 当前依赖 SDK 的组装顺序.
 
 ## 上下文注入
 
