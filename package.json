@@ -1,6 +1,6 @@
 {
   "name": "worlder",
-  "version": "0.1.0",
+  "version": "1.0.0-preview",
   "private": true,
   "description": "Git-based worldbuilding manager for documents, maps and AI-assisted creation.",
   "license": "Apache-2.0",

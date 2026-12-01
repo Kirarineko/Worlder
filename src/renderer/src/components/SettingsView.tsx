@@ -19,6 +19,7 @@ import type {
   GitStatusData,
   WorldInfo
 } from '@shared/types';
+import { formatAppVersion } from '@shared/version';
 import { DEFAULT_CREATURE_LEVELS } from '@shared/creatures';
 import { AssistantSettingsPanel } from './AssistantSettingsPanel';
 
@@ -548,7 +549,7 @@ export function SettingsView({
           </div>
           <div className="about-grid">
             <span>Worlder</span>
-            <span>{versions?.app ?? '0.1.0'}</span>
+            <span>{versions ? formatAppVersion(versions.app) : '1.0.0preview'}</span>
             <span>Electron</span>
             <span>{versions?.electron ?? '未知'}</span>
             <span>Chromium</span>

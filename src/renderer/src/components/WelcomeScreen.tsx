@@ -1,5 +1,7 @@
 import { BookOpenText, FolderOpen, Loader2, Plus } from 'lucide-react';
 import type { AppVersions, RecentWorld } from '@shared/types';
+import { formatAppVersion } from '@shared/version';
+import worlderLogo from '../assets/worlder-logo.png';
 
 interface Props {
   loading: boolean;
@@ -28,7 +30,12 @@ export function WelcomeScreen({
     return (
       <div className="welcome loading-welcome">
         <div className="welcome-splash">
-          <BookOpenText size={28} />
+          <img
+            src={worlderLogo}
+            alt=""
+            className="welcome-splash-logo"
+            draggable={false}
+          />
           <span>正在打开 Worlder</span>
           <Loader2 size={16} className="spin" />
         </div>
@@ -40,12 +47,14 @@ export function WelcomeScreen({
     <div className="welcome">
       <div className="welcome-inner">
         <div className="welcome-mark">
-          <BookOpenText size={22} strokeWidth={1.6} />
+          <img
+            src={worlderLogo}
+            alt=""
+            className="welcome-logo"
+            draggable={false}
+          />
         </div>
         <h1 className="welcome-title">Worlder</h1>
-        <p className="welcome-subtitle">
-          用文档、地图和版本历史, 把脑海里的世界慢慢搭起来。
-        </p>
         <div className="welcome-actions">
           <button type="button" className="button primary large" onClick={onCreate} disabled={busy}>
             {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
@@ -89,7 +98,7 @@ export function WelcomeScreen({
         )}
 
         <div className="welcome-footer">
-          <span>{versions ? `Worlder ${versions.app}` : 'Worlder'}</span>
+          <span>{versions ? `Worlder ${formatAppVersion(versions.app)}` : 'Worlder'}</span>
           <span>{gitVersion ?? 'Git 不可用'}</span>
         </div>
       </div>

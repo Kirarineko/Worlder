@@ -11,11 +11,13 @@ files:
   - package.json
   - LICENSE
   - THIRD_PARTY_NOTICES.md
+  - resources/icon.png
 
 asar: false
 npmRebuild: false
 
 win:
+  icon: resources/icon.ico
   target:
     - target: nsis
       arch:
@@ -31,6 +33,7 @@ nsis:
   shortcutName: Worlder
 
 linux:
+  icon: resources/icon.png
   target:
     - AppImage
     - deb

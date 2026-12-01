@@ -15,6 +15,7 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#1c1c1e',
     title: 'Worlder',
+    icon: join(app.getAppPath(), 'resources', 'icon.png'),
     ...(isLinux ? { frame: false } : { titleBarStyle: 'hidden' as const }),
     ...(isWindows
       ? {

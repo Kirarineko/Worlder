@@ -4350,15 +4350,24 @@ a {
 }
 
 .welcome-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 112px;
+  height: 112px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--border);
-  background: var(--surface-mid);
-  color: var(--text-secondary);
-  margin-bottom: 18px;
+  margin-bottom: 12px;
+}
+
+.welcome-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.welcome-splash-logo {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
 }
 
 .welcome-title {
@@ -4366,14 +4375,7 @@ a {
   font-weight: 400;
   font-size: 44px;
   letter-spacing: -0.02em;
-  margin: 0 0 8px;
-}
-
-.welcome-subtitle {
   margin: 0 0 24px;
-  color: var(--text-muted);
-  font-size: 13px;
-  max-width: 420px;
 }
 
 .welcome-actions {
