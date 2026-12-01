@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -110,6 +110,27 @@ describe('WorldService', () => {
     const reopenedInfo = await reopened.open(root);
     expect(reopenedInfo.title).toBe(info.title);
     expect(reopenedInfo.sections).toHaveLength(6);
+  });
+
+  it('handles worlds opened through a path alias', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const aliasParent = await makeRoot();
+    const alias = join(aliasParent, 'alias');
+    await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const reopened = new WorldService();
+    await reopened.open(alias);
+    const created = await reopened.createEntry({
+      parentPath: '基础',
+      name: '别名.md',
+      kind: 'file'
+    });
+
+    expect(created.path).toBe('基础/别名.md');
+    expect(existsSync(join(root, '基础', '别名.md'))).toBe(true);
   });
 
   it('creates and lists character and city card entries', async () => {

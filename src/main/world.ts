@@ -1915,7 +1915,7 @@ export class WorldService {
     }
     const realSection = await realpath(abs);
     this.assertInside(this.realRoot ?? this.root, realSection);
-    const targetDirAbs = join(this.root, ...targetDirRel.split('/'));
+    const targetDirAbs = join(this.realRoot ?? this.root, ...targetDirRel.split('/'));
     this.assertInside(realSection, targetDirAbs);
     const targetAbs = join(targetDirAbs, title);
     if (existsSync(targetAbs)) {
@@ -2019,7 +2019,7 @@ export class WorldService {
     const targetRel = `${parentRel}/${input.name}`;
     this.sectionByPath(targetRel);
     const targetAbs = join(parentAbs, input.name);
-    this.assertInside(this.root, targetAbs);
+    this.assertInside(this.realRoot ?? this.root, targetAbs);
     if (existsSync(targetAbs)) {
       throw new AppError('ENTRY_EXISTS', '同名文件或目录已存在');
     }
@@ -2045,7 +2045,7 @@ export class WorldService {
     const targetRel = `${dirnameWorldPath(rel)}/${input.name}`;
     this.sectionByPath(targetRel);
     const targetAbs = join(dirname(abs), input.name);
-    this.assertInside(this.root, targetAbs);
+    this.assertInside(this.realRoot ?? this.root, targetAbs);
     if (existsSync(targetAbs)) {
       throw new AppError('ENTRY_EXISTS', '同名文件或目录已存在');
     }
@@ -2082,7 +2082,7 @@ export class WorldService {
     const name = basenameWorldPath(rel);
     const targetRel = `${targetParentRel}/${name}`;
     const targetAbs = join(targetParentAbs, name);
-    this.assertInside(this.root, targetAbs);
+    this.assertInside(this.realRoot ?? this.root, targetAbs);
     if (existsSync(targetAbs)) {
       throw new AppError('ENTRY_EXISTS', '目标目录已有同名文件或目录');
     }

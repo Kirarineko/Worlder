@@ -20,6 +20,9 @@ const envKeys = [
   'XDG_STATE_HOME'
 ];
 const envBackup = new Map<string, string | undefined>();
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+// The SDK uses resource-management syntax that Node 22 cannot parse.
+const runtimeDescribe = nodeMajor >= 24 ? describe : describe.skip;
 
 afterEach(async () => {
   for (const key of envKeys) {
@@ -44,7 +47,7 @@ afterEach(async () => {
   );
 });
 
-describe('Worlder prompt runtime', () => {
+runtimeDescribe('Worlder prompt runtime', () => {
   it(
     'sends the selected provider prompt to the model',
     async () => {
