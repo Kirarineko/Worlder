@@ -64,7 +64,6 @@ pnpm run dist:linux
 - `pnpm typecheck` 分别检查主进程和渲染进程.
 - `pnpm run dist:win` 生成 Windows NSIS 安装包, `pnpm run dist:linux` 生成 AppImage, deb 和 rpm.
 - 推送 `v*` 标签或手动触发 GitHub Actions 的 `Package` 工作流, 会在 Windows 和 Linux 上构建安装包并上传为 artifact.
-- 本地生成 Linux 包时, 若项目还没有远程仓库, 需要额外传入 `-c.extraMetadata.homepage=https://github.com/<owner>/<repo>`; GitHub Actions 会自动使用当前仓库地址.
 - 安装包暂未启用 asar, 以便 AI 运行时直接使用原生可执行文件; 代码签名和应用图标尚未配置.
 
 ## 仓库结构
