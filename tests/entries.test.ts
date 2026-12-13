@@ -5,6 +5,7 @@ import {
   formatBirthday,
   formatPopulation,
   getFacetValues,
+  getSectionFacetValues,
   sortSectionEntries,
   type EntryFilters
 } from '../src/shared/entries';
@@ -154,5 +155,27 @@ describe('card entries', () => {
       '浅紫',
       '无龄'
     ]);
+  });
+
+  it('filters generic cards by configured tag groups', () => {
+    const cards = [
+      entry('银塔', { title: '银塔', tags: { tag_1: ['研究'], tag_2: ['北境'] } }),
+      entry('镜港', { title: '镜港', tags: { tag_1: ['贸易'], tag_2: ['北境'] } })
+    ];
+
+    expect(
+      filterSectionEntries(cards, 'custom-card', '', filters({ tag_1: ['研究'] }))
+        .map((item) => item.name)
+    ).toEqual(['银塔']);
+    expect(
+      filterSectionEntries(
+        cards,
+        'custom-card',
+        '',
+        filters({ tag_1: ['研究'], tag_2: ['南境'] })
+      )
+    ).toHaveLength(0);
+    expect(getSectionFacetValues(cards[0]!, 'tag_1', 'custom-card')).toEqual(['研究']);
+    expect(getSectionFacetValues(cards[0]!, 'tag_2', 'custom-card')).toEqual(['北境']);
   });
 });

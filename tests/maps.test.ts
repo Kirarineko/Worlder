@@ -6,9 +6,10 @@ import {
   landmarkIconDataUrl,
   landmarkIconMarkup,
   landmarkIconName,
+  LANDMARK_ICON_CACHE_LIMIT,
   normalizeLandmarkIconColor
 } from '../src/renderer/src/map/icons';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MAP_KINDS,
   MAP_LINE_STYLES,
@@ -48,6 +49,24 @@ function pointFeature(
 }
 
 describe('map helpers', () => {
+  it('evicts older icons while keeping recently used colors cached', () => {
+    const encode = vi.spyOn(globalThis, 'encodeURIComponent');
+    try {
+      for (let index = 0; index < LANDMARK_ICON_CACHE_LIMIT; index += 1) {
+        landmarkIconDataUrl('castle', `#${index.toString(16).padStart(6, '0')}`);
+      }
+      landmarkIconDataUrl('castle', '#000000');
+      landmarkIconDataUrl('castle', '#fffff5');
+      encode.mockClear();
+
+      landmarkIconDataUrl('castle', '#000000');
+      expect(encode).not.toHaveBeenCalled();
+      landmarkIconDataUrl('castle', '#000001');
+      expect(encode).toHaveBeenCalledTimes(1);
+    } finally {
+      encode.mockRestore();
+    }
+  });
   it('creates point features with stable ids and editable defaults', () => {
     const feature = newMapFeature('city', { type: 'Point', coordinates: [40, 50] });
     expect(feature.id).toMatch(/^map_/);

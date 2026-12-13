@@ -2,30 +2,54 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Building2,
+  FolderTree,
   Bug,
   Clock3,
   GitBranch,
   LayoutGrid,
   Map,
   PanelLeftClose,
+  Plus,
   Search,
   Settings,
-  Users
+  Users,
+  ScrollText,
+  Compass,
+  Sparkles,
+  FlaskConical,
+  Swords,
+  Archive
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { SectionPreset, WorldInfo } from '@shared/types';
+import type { SectionIconId } from '@shared/sections';
 import type { Panel } from '../state/types';
 
 const EXPAND_MS = 200;
 const FADE_MS = 120;
 
-const PRESET_ICONS: Record<SectionPreset, LucideIcon> = {
+const PRESET_ICONS: Partial<Record<SectionPreset, LucideIcon>> = {
   basic: BookOpen,
   character: Users,
   city: Building2,
   history: Clock3,
   creature: Bug,
   map: Map
+};
+
+const CUSTOM_ICONS: Record<SectionIconId, LucideIcon> = {
+  BookOpen,
+  FolderTree,
+  ScrollText,
+  Users,
+  Building2,
+  Map,
+  Clock3,
+  Compass,
+  Sparkles,
+  FlaskConical,
+  Swords,
+  Archive
 };
 
 function countLabel(section: WorldInfo['sections'][number]): string {
@@ -47,7 +71,19 @@ function countLabel(section: WorldInfo['sections'][number]): string {
   if (section.preset === 'map') {
     return `${section.entryCount} 张地图`;
   }
+  if (section.preset === 'custom-card') {
+    return `${section.entryCount} 个条目`;
+  }
+  if (section.preset === 'custom-timeline') {
+    return `${section.entryCount} 个事件`;
+  }
   return `${section.entryCount} 个文件`;
+}
+
+function sectionIcon(section: WorldInfo['sections'][number]): LucideIcon {
+  return (section.icon && CUSTOM_ICONS[section.icon as SectionIconId]) ||
+    PRESET_ICONS[section.preset] ||
+    BookOpen;
 }
 
 interface Props {
@@ -59,6 +95,7 @@ interface Props {
   onSelectSection: (id: string) => void;
   onGoHome: () => void;
   onOpenSearch: () => void;
+  onCreateSection: () => void;
   onOpenGit: () => void;
   onOpenSettings: () => void;
 }
@@ -72,6 +109,7 @@ export function ActivityRail({
   onSelectSection,
   onGoHome,
   onOpenSearch,
+  onCreateSection,
   onOpenGit,
   onOpenSettings
 }: Props) {
@@ -145,7 +183,7 @@ export function ActivityRail({
           </div>
           <div className="rail-sections">
             {world.sections.map((section) => {
-              const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
+              const Icon = sectionIcon(section);
               const active = panel === 'section' && activeSectionId === section.id;
               return (
                 <button
@@ -173,6 +211,15 @@ export function ActivityRail({
           </div>
           <div className="rail-spacer" />
           <div className="rail-sections">
+            <button
+              type="button"
+              className="rail-row compact"
+              title="新建板块"
+              onClick={onCreateSection}
+            >
+              <span className="rail-row-icon"><Plus size={20} /></span>
+              <span className="rail-row-main"><span className="rail-row-title">新建板块</span></span>
+            </button>
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = panel === item.id;
@@ -210,7 +257,7 @@ export function ActivityRail({
           <div className="rail-separator" />
           <div className="rail-icons">
             {world.sections.map((section) => {
-              const Icon = PRESET_ICONS[section.preset] ?? BookOpen;
+              const Icon = sectionIcon(section);
               const active = panel === 'section' && activeSectionId === section.id;
               return (
                 <button
@@ -229,6 +276,14 @@ export function ActivityRail({
           </div>
           <div className="rail-spacer" />
           <div className="rail-icons">
+            <button
+              type="button"
+              className="rail-icon"
+              title="新建板块"
+              onClick={onCreateSection}
+            >
+              <Plus size={20} />
+            </button>
             {navItems.map((item) => {
               const Icon = item.icon;
               return (

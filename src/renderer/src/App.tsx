@@ -34,13 +34,17 @@ import type {
   GitCommit,
   HistoryEvent,
   MapSummary,
-  SectionEntry
+  SectionEntry,
+  SectionInfo
 } from '@shared/types';
 import { isCardPreset } from '@shared/entries';
 import { assistantAttachmentLocalPath } from '@shared/assistant';
 import type { AssistantAttachment } from '@shared/assistant';
 import { relativeInsideDirectory } from '@shared/paths';
 import { ActivityRail } from './components/ActivityRail';
+import { CreateSectionDialog } from './components/CreateSectionDialog';
+import { CustomTimelineExplorer } from './components/CustomTimelineExplorer';
+import { SectionEntryDialog } from './components/SectionEntryDialog';
 import { AssistantSidebar } from './components/AssistantSidebar';
 import { ContextMenu, type ContextMenuModel } from './components/ContextMenu';
 import { CreatureDialog } from './components/CreatureDialog';
@@ -71,10 +75,10 @@ import { WelcomeScreen } from './components/WelcomeScreen';
 import {
   DEFAULT_EDITOR_PREFERENCES,
   DEFAULT_LAYOUT_PREFERENCES,
+  DEFAULT_TABS_PREFERENCES,
   normalizeEditorPreferences
 } from '@shared/preferences';
 import type { EditorPreferences } from '@shared/types';
-import { flushAllSaves } from './state/saveRegistry';
 import { AssistantProvider } from './state/useAssistant';
 import { useWorkspace } from './state/useWorkspace';
 import type { OpenTab } from './state/types';
@@ -133,6 +137,7 @@ function EmptyWorkspace({
 export default function App() {
   const ws = useWorkspace();
   const [contextMenu, setContextMenu] = useState<ContextMenuModel | null>(null);
+  const [inlineRenamePath, setInlineRenamePath] = useState<string | null>(null);
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
   const [editorPreferences, setEditorPreferences] = useState<EditorPreferences>({
     ...DEFAULT_EDITOR_PREFERENCES
@@ -143,7 +148,15 @@ export default function App() {
   const [assistantWidth, setAssistantWidth] = useState(
     DEFAULT_LAYOUT_PREFERENCES.assistantWidth
   );
+  const [tabsWheelReversed, setTabsWheelReversed] = useState(
+    DEFAULT_TABS_PREFERENCES.wheelReversed
+  );
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [createSectionOpen, setCreateSectionOpen] = useState(false);
+  const [sectionEntryDialog, setSectionEntryDialog] = useState<{
+    section: SectionInfo;
+    entry: SectionEntry | null;
+  } | null>(null);
   const [resizing, setResizing] = useState(false);
   const widthRef = useRef(explorerWidth);
   widthRef.current = explorerWidth;
@@ -158,7 +171,13 @@ export default function App() {
     null;
   const cardPreset = section && isCardPreset(section.preset) ? section.preset : null;
   const cardNoun =
-    cardPreset === 'character' ? '角色' : cardPreset === 'city' ? '城市' : null;
+    cardPreset === 'character'
+      ? '角色'
+      : cardPreset === 'city'
+        ? '城市'
+        : cardPreset === 'custom-card'
+          ? section?.title ?? '条目'
+          : null;
 
   useEffect(() => {
     setCursor(null);
@@ -173,6 +192,7 @@ export default function App() {
     setEditorPreferences(preferences.editor);
     setExplorerWidth(preferences.layout.explorerWidth);
     setAssistantWidth(preferences.layout.assistantWidth);
+    setTabsWheelReversed(preferences.tabs.wheelReversed);
   }, [ws.boot]);
 
   useEffect(() => {
@@ -180,15 +200,19 @@ export default function App() {
       return;
     }
     return window.worlder.onBeforeClose(() => {
-      void flushAllSaves().finally(() => {
+      void ws.flushWorkspace().finally(() => {
         window.worlder.closeReady();
       });
     });
-  }, []);
+  }, [ws.flushWorkspace]);
 
   useEffect(() => {
     setContextMenu(null);
   }, [ws.panel, world?.root, ws.activeTabId]);
+
+  useEffect(() => {
+    setInlineRenamePath(null);
+  }, [ws.activeSectionId, ws.panel, world?.root]);
 
   useEffect(() => {
     if (!resizing) {
@@ -309,6 +333,14 @@ export default function App() {
     persistPreferences({ editor: next });
   }, [persistPreferences]);
 
+  const updateTabsWheelReversed = useCallback(
+    (wheelReversed: boolean) => {
+      setTabsWheelReversed(wheelReversed);
+      persistPreferences({ tabs: { wheelReversed } });
+    },
+    [persistPreferences]
+  );
+
   const revealWorld = useCallback(() => {
     void window.worlder.revealWorld().catch((error) => {
       ws.pushToast(messageOf(error), 'error');
@@ -320,11 +352,34 @@ export default function App() {
   }, []);
 
   const openNodeMenu = useCallback(
-    (event: React.MouseEvent, node: FileNode) => {
+    (
+      event: React.MouseEvent,
+      node: FileNode,
+      selectedPaths?: string[],
+      inlineRename = false
+    ) => {
       event.preventDefault();
       event.stopPropagation();
       const primary: ContextMenuModel['primary'] = [];
       const secondary: ContextMenuModel['primary'] = [];
+      const paths =
+        selectedPaths && selectedPaths.length > 0 ? selectedPaths : [node.path];
+
+      if (paths.length > 1) {
+        primary.push({
+          label: `删除 ${paths.length} 个项目`,
+          icon: Trash2,
+          danger: true,
+          onSelect: () => ws.askDeletePaths(paths)
+        });
+        secondary.push({
+          label: '复制路径',
+          icon: Copy,
+          onSelect: () => void copyText(paths.join('\n'))
+        });
+        setContextMenu({ x: event.clientX, y: event.clientY, primary, secondary });
+        return;
+      }
 
       if (node.kind === 'file') {
         primary.push(
@@ -332,7 +387,13 @@ export default function App() {
           {
             label: '重命名',
             icon: PencilLine,
-            onSelect: () => ws.askRenameEntry(node.path, node.name)
+            onSelect: () => {
+              if (inlineRename) {
+                setInlineRenamePath(node.path);
+              } else {
+                ws.askRenameEntry(node.path, node.name);
+              }
+            }
           },
           { label: '复制路径', icon: Copy, onSelect: () => void copyText(node.path) },
           {
@@ -360,7 +421,13 @@ export default function App() {
           {
             label: '重命名',
             icon: PencilLine,
-            onSelect: () => ws.askRenameEntry(node.path, node.name)
+            onSelect: () => {
+              if (inlineRename) {
+                setInlineRenamePath(node.path);
+              } else {
+                ws.askRenameEntry(node.path, node.name);
+              }
+            }
           },
           {
             label: '删除',
@@ -956,7 +1023,12 @@ export default function App() {
         return;
       }
       if (mod && key === 's') {
+        const handled = event.defaultPrevented;
         event.preventDefault();
+        const tab = ws.activeTab;
+        if (!handled && tab?.kind === 'file' && tab.dirty && !tab.loading) {
+          void ws.saveFile(tab.path, tab.content);
+        }
         return;
       }
       if (event.altKey && !mod && /^[1-9]$/.test(event.key)) {
@@ -972,6 +1044,13 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [world, ws]);
+
+  const requestSectionEntry = useCallback(
+    (target: SectionInfo, entry: SectionEntry | null = null) => {
+      setSectionEntryDialog({ section: target, entry });
+    },
+    []
+  );
 
   const activeTab = ws.activeTab;
   const workspaceContent = useMemo(() => {
@@ -995,7 +1074,9 @@ export default function App() {
             if (!section) {
               return;
             }
-            if (isCardPreset(section.preset)) {
+            if (section.preset === 'custom-card' || section.preset === 'custom-timeline') {
+              requestSectionEntry(section);
+            } else if (isCardPreset(section.preset)) {
               ws.askCreateSectionEntry(section);
             } else if (section.preset === 'history') {
               ws.openCalendar(section);
@@ -1109,13 +1190,27 @@ export default function App() {
           />
         );
       }
+      if (section?.preset === 'custom-timeline') {
+        return (
+          <EmptyWorkspace
+            title={`${section.title}板块`}
+            description="从左侧时间线选择事件, 或新建一项并填写日期."
+            actionLabel="新建事件"
+            onAction={() => requestSectionEntry(section)}
+          />
+        );
+      }
       if (cardPreset && section && cardNoun) {
         return (
           <EmptyWorkspace
             title={`${section.title}板块`}
             description={`从左侧选择${cardNoun}, 或新建一个${cardNoun}后打开基础档案。`}
             actionLabel={`新建${cardNoun}`}
-            onAction={() => ws.askCreateSectionEntry(section)}
+            onAction={() =>
+              cardPreset === 'custom-card'
+                ? requestSectionEntry(section)
+                : ws.askCreateSectionEntry(section)
+            }
           />
         );
       }
@@ -1194,6 +1289,12 @@ export default function App() {
         identity={ws.gitIdentity}
         onUpdateWorldTitle={ws.updateWorldTitle}
         onUpdateSectionTitle={ws.updateSectionTitle}
+        onDeleteSection={(sectionId) => {
+          const target = world.sections.find((item) => item.id === sectionId);
+          if (target) {
+            ws.askDeleteSection(target);
+          }
+        }}
         onUpdateCreatureLevels={ws.updateCreatureLevels}
         onRevealWorld={revealWorld}
         onOpenWorld={ws.openWorld}
@@ -1209,6 +1310,8 @@ export default function App() {
           updateEditorPreferences({ lineHeight })
         }
         onResetEditorPreferences={resetEditorPreferences}
+        tabsWheelReversed={tabsWheelReversed}
+        onTabsWheelReversedChange={updateTabsWheelReversed}
       />
     );
   }, [
@@ -1218,8 +1321,11 @@ export default function App() {
     openCommitMenu,
     openEntry,
     openMapMenu,
+    requestSectionEntry,
     revealEntry,
     section,
+    tabsWheelReversed,
+    updateTabsWheelReversed,
     world,
     ws
   ]);
@@ -1256,6 +1362,8 @@ export default function App() {
           onUnstage={(paths) => void ws.unstagePaths(paths)}
           onDiscard={(paths, label) => ws.askDiscardPaths(paths, label)}
           onCommit={ws.commitChanges}
+          onPush={ws.pushChanges}
+          onPull={ws.pullChanges}
           onOpenDiff={ws.openDiffForChange}
           onChangeMenu={openGitChangeMenu}
           onOpenCommit={(hash, subject) => ws.openCommitDiff(hash, subject)}
@@ -1316,6 +1424,21 @@ export default function App() {
           }}
           onOpenCalendar={() => ws.openCalendar(section)}
           onEventMenu={openHistoryEventMenu}
+        />
+      );
+    }
+    if (section?.preset === 'custom-timeline') {
+      return (
+        <CustomTimelineExplorer
+          key={section.id}
+          section={section}
+          entries={ws.sectionEntries}
+          loading={ws.entriesLoading}
+          error={ws.entriesError}
+          onCreate={() => requestSectionEntry(section)}
+          onRefresh={() => void ws.loadEntries(section.id)}
+          onOpenEntry={(entry) => void ws.openFile(entry.basePath)}
+          onEditEntry={(entry) => requestSectionEntry(section, entry)}
         />
       );
     }
@@ -1380,9 +1503,21 @@ export default function App() {
               return next;
             })
           }
-          onFileContextMenu={openNodeMenu}
+          onFileContextMenu={(event, node, paths) =>
+            openNodeMenu(event, node, paths, true)
+          }
           onBlankContextMenu={openBlankMenu}
           onEntryContextMenu={openEntryMenu}
+          onEditEntry={(entry) => requestSectionEntry(section, entry)}
+          renamingPath={inlineRenamePath}
+          onRenameSubmit={async (path, name) => {
+            const ok = await ws.renameEntry(path, name);
+            if (ok) {
+              setInlineRenamePath(null);
+            }
+            return ok;
+          }}
+          onRenameCancel={() => setInlineRenamePath(null)}
         />
       );
     }
@@ -1409,7 +1544,9 @@ export default function App() {
           }
           onSelectPath={ws.setSelectedPath}
           onOpenFile={(path) => void ws.openFile(path)}
-          onContextMenu={openNodeMenu}
+          onContextMenu={(event, node, paths) =>
+            openNodeMenu(event, node, paths, true)
+          }
           onBlankContextMenu={openBlankMenu}
           onMoveEntry={(path, targetParentPath) =>
             void ws.moveEntry(path, targetParentPath)
@@ -1422,6 +1559,15 @@ export default function App() {
             }
           }}
           onCollapseAll={() => ws.setExpanded(new Set())}
+          renamingPath={inlineRenamePath}
+          onRenameSubmit={async (path, name) => {
+            const ok = await ws.renameEntry(path, name);
+            if (ok) {
+              setInlineRenamePath(null);
+            }
+            return ok;
+          }}
+          onRenameCancel={() => setInlineRenamePath(null)}
         />
       );
     }
@@ -1437,6 +1583,8 @@ export default function App() {
     openHistoryEventMenu,
     openMapMenu,
     openNodeMenu,
+    inlineRenamePath,
+    requestSectionEntry,
     section,
     world,
     ws
@@ -1483,6 +1631,7 @@ export default function App() {
               onSelectSection={ws.selectSection}
               onGoHome={ws.toggleHome}
               onOpenSearch={ws.openSearch}
+              onCreateSection={() => setCreateSectionOpen(true)}
               onOpenGit={ws.openGit}
               onOpenSettings={ws.openSettings}
             />
@@ -1510,6 +1659,7 @@ export default function App() {
                 <TabsBar
                   tabs={ws.tabs}
                   activeTabId={ws.activeTabId}
+                  wheelReversed={tabsWheelReversed}
                   onActivate={ws.activateTab}
                   onClose={ws.closeTab}
                   onContextMenu={openTabMenu}
@@ -1559,6 +1709,26 @@ export default function App() {
       <Dialog request={ws.dialog} onClose={ws.closeDialog} />
       <CreatureDialog request={ws.creatureDialog} onClose={ws.closeCreatureDialog} />
       <MapDialog request={ws.mapDialog} onClose={ws.closeMapDialog} />
+      {createSectionOpen && (
+        <CreateSectionDialog
+          onClose={() => setCreateSectionOpen(false)}
+          onCreate={async (input) => {
+            await ws.createSection(input);
+          }}
+        />
+      )}
+      {sectionEntryDialog && (
+        <SectionEntryDialog
+          key={sectionEntryDialog.entry?.path ?? 'new-entry'}
+          section={sectionEntryDialog.section}
+          entry={sectionEntryDialog.entry}
+          onClose={() => setSectionEntryDialog(null)}
+          onCreate={async (input) => {
+            await ws.createSectionEntry(input);
+          }}
+          onUpdate={ws.updateSectionEntry}
+        />
+      )}
       <Toasts toasts={ws.toasts} onRemove={ws.removeToast} />
       </div>
     </AssistantProvider>

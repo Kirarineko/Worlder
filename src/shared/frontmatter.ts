@@ -96,6 +96,30 @@ export function parseFrontmatter(content: string): FrontmatterInfo {
   };
 }
 
+export function setFrontmatterField(
+  content: string,
+  key: string,
+  value: unknown
+): string {
+  const info = parseFrontmatter(content);
+  if (!info.exists || info.error || info.data === null) {
+    return content;
+  }
+  const document = parseDocument(info.raw);
+  if (document.errors.length > 0) {
+    return content;
+  }
+  document.setIn([key], value);
+  const newline = content.includes('\r\n') ? '\r\n' : '\n';
+  const raw = document
+    .toString({ lineWidth: 0 })
+    .replace(/\r\n/g, '\n')
+    .replace(/\n/g, newline)
+    .trimEnd();
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
+  return `${bom}---${newline}${raw}${newline}---${newline}${newline}${info.body}`;
+}
+
 export function formatFrontmatterValue(value: unknown): string {
   if (value === null || value === undefined) {
     return '空';

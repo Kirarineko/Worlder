@@ -2,8 +2,9 @@ import type { SectionEntry, SectionPreset } from './types';
 
 export const DEFAULT_BASE_FILE = '基础档案.md';
 
-export const CARD_PRESETS = ['character', 'city'] as const;
+export const CARD_PRESETS = ['character', 'city', 'custom-card'] as const;
 export type CardPreset = (typeof CARD_PRESETS)[number];
+export type EntryPreset = CardPreset | 'custom-timeline';
 
 export const CHARACTER_FACETS = [
   { key: 'hometown', label: '故乡' },
@@ -32,6 +33,10 @@ const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base'
 
 export function isCardPreset(preset: SectionPreset): preset is CardPreset {
   return (CARD_PRESETS as readonly string[]).includes(preset);
+}
+
+export function isEntryPreset(preset: SectionPreset): preset is EntryPreset {
+  return isCardPreset(preset) || preset === 'custom-timeline';
 }
 
 export function asString(value: unknown): string | null {
@@ -77,6 +82,23 @@ export function getFacetValues(
   return fieldStrings(data, key);
 }
 
+export function getSectionFacetValues(
+  entry: SectionEntry,
+  key: string,
+  preset: CardPreset
+): string[] {
+  if (preset !== 'custom-card') {
+    return getFacetValues(entry.data, key);
+  }
+  const tags = entry.data?.tags;
+  return getFacetValues(
+    tags && typeof tags === 'object' && !Array.isArray(tags)
+      ? (tags as Record<string, unknown>)
+      : null,
+    key
+  );
+}
+
 export function getAliases(entry: SectionEntry): string[] {
   return fieldStrings(entry.data, 'aliases');
 }
@@ -86,7 +108,19 @@ export function entryMatchesQuery(entry: SectionEntry, query: string): boolean {
   if (!normalized) {
     return true;
   }
-  return [entry.name, ...getAliases(entry)].some((value) =>
+  const tags = entry.data?.tags;
+  const tagValues =
+    tags && typeof tags === 'object' && !Array.isArray(tags)
+      ? Object.values(tags as Record<string, unknown>).flatMap((value) =>
+          Array.isArray(value) ? value.map(asString).filter((item): item is string => item !== null) : []
+        )
+      : [];
+  return [
+    entry.name,
+    asString(entry.data?.description) ?? '',
+    ...getAliases(entry),
+    ...tagValues
+  ].some((value) =>
     value.toLowerCase().includes(normalized)
   );
 }
@@ -151,6 +185,17 @@ export function filterSectionEntries(
         return false;
       }
       return matchesRange(asNumber(entry.data?.age), filters.ranges.age);
+    }
+    if (preset === 'custom-card') {
+      return Object.entries(filters.facets).every(([key, selected]) =>
+        matchesFacets(
+          entry.data?.tags && typeof entry.data.tags === 'object' && !Array.isArray(entry.data.tags)
+            ? (entry.data.tags as Record<string, unknown>)
+            : null,
+          key,
+          selected
+        )
+      );
     }
     if (!matchesFacets(entry.data, 'continent', filters.facets.continent)) {
       return false;

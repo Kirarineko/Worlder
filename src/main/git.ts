@@ -31,6 +31,8 @@ interface GitResult {
 interface GitOptions {
   allowFailure?: boolean;
   readOnly?: boolean;
+  signal?: AbortSignal;
+  timeout?: number;
 }
 
 let gitExecutable = 'git';
@@ -127,7 +129,7 @@ function gitEnv(readOnly: boolean): NodeJS.ProcessEnv {
 }
 
 function runGit(cwd: string, args: string[], options: GitOptions = {}): Promise<GitResult> {
-  return new Promise<GitResult>((resolve) => {
+  return new Promise<GitResult>((resolve, reject) => {
     execFile(
       gitExecutable,
       ['-c', 'core.quotepath=false', ...args],
@@ -136,9 +138,19 @@ function runGit(cwd: string, args: string[], options: GitOptions = {}): Promise<
         encoding: 'utf8',
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,
+        signal: options.signal,
+        timeout: options.timeout,
         env: gitEnv(options.readOnly ?? false)
       },
       (error, stdout, stderr) => {
+        if (options.signal?.aborted) {
+          reject(new AppError('GIT_CANCELLED', 'Git 操作已取消'));
+          return;
+        }
+        if (options.timeout && error?.killed && typeof error.code !== 'string') {
+          reject(new AppError('GIT_TIMEOUT', 'Git 操作超时, 请检查连接后重试'));
+          return;
+        }
         resolve({
           ok: !error,
           stdout: typeof stdout === 'string' ? stdout : '',
@@ -182,6 +194,49 @@ function translateGitError(args: string[], stderr: string): AppError {
   }
   if (/unknown revision|not a valid object name/i.test(text)) {
     return new AppError('GIT_REVISION', '找不到这个提交或分支', detail);
+  }
+  if (
+    /No configured push destination|has no upstream branch|no upstream branch|no tracking information|set-upstream/i.test(
+      text
+    )
+  ) {
+    return new AppError(
+      'GIT_NO_UPSTREAM',
+      '当前分支没有远程上游分支, 请先设置远程仓库',
+      detail
+    );
+  }
+  if (/\[rejected\]|non-fast-forward|fetch first/i.test(text)) {
+    return new AppError(
+      'GIT_PUSH_REJECTED',
+      '远程仓库已有新提交, 请先拉取再推送',
+      detail
+    );
+  }
+  if (/Not possible to fast-forward|divergent branches|Need to specify how to reconcile/i.test(text)) {
+    return new AppError(
+      'GIT_PULL_DIVERGED',
+      '本地与远程分支已分叉, 请先手动处理',
+      detail
+    );
+  }
+  if (
+    /Authentication failed|could not read Username|terminal prompts disabled|Permission denied \(publickey\)|Host key verification failed/i.test(
+      text
+    )
+  ) {
+    return new AppError(
+      'GIT_AUTH',
+      'Git 认证失败, 请先在系统 Git 中配置凭据或 SSH 密钥',
+      detail
+    );
+  }
+  if (
+    /Could not resolve host|unable to access|Failed to connect|Connection timed out|Network is unreachable/i.test(
+      text
+    )
+  ) {
+    return new AppError('GIT_NETWORK', '无法连接远程仓库', detail);
   }
   return new AppError('GIT_FAILED', `Git 操作失败: ${args[0] ?? 'git'}`, detail);
 }
@@ -231,13 +286,16 @@ function tail(text: string, limit = MAX_DIFF_BYTES): { text: string; truncated: 
 export class GitService {
   private rootPath: string | null = null;
   private repoRootReal: string | null = null;
+  private remoteFetch: { controller: AbortController; task: Promise<GitStatusData> } | null = null;
 
   setRoot(root: string): void {
+    this.cancelRemoteFetch();
     this.rootPath = root;
     this.repoRootReal = null;
   }
 
   clear(): void {
+    this.cancelRemoteFetch();
     this.rootPath = null;
     this.repoRootReal = null;
   }
@@ -249,10 +307,11 @@ export class GitService {
     return this.rootPath;
   }
 
-  async findRepoRoot(): Promise<string | null> {
-    const result = await runGit(this.root, ['rev-parse', '--show-toplevel'], {
+  async findRepoRoot(root = this.root, signal?: AbortSignal): Promise<string | null> {
+    const result = await runGit(root, ['rev-parse', '--show-toplevel'], {
       allowFailure: true,
-      readOnly: true
+      readOnly: true,
+      signal
     });
     if (!result.ok) {
       return null;
@@ -263,7 +322,7 @@ export class GitService {
     }
     try {
       const realTop = await realpath(top);
-      const realRoot = await realpath(this.root);
+      const realRoot = await realpath(root);
       return samePath(realTop, realRoot) ? realTop : null;
     } catch {
       return null;
@@ -278,39 +337,42 @@ export class GitService {
     return result.ok;
   }
 
-  private async detectOperation(): Promise<string | null> {
+  private detectOperation(root: string): string | null {
     const markers: Array<[string, string]> = [
       ['MERGE_HEAD', 'merge'],
       ['CHERRY_PICK_HEAD', 'cherry-pick'],
       ['REVERT_HEAD', 'revert']
     ];
     for (const [file, name] of markers) {
-      if (existsSync(join(this.root, '.git', file))) {
+      if (existsSync(join(root, '.git', file))) {
         return name;
       }
     }
     if (
-      existsSync(join(this.root, '.git', 'rebase-merge')) ||
-      existsSync(join(this.root, '.git', 'rebase-apply'))
+      existsSync(join(root, '.git', 'rebase-merge')) ||
+      existsSync(join(root, '.git', 'rebase-apply'))
     ) {
       return 'rebase';
     }
     return null;
   }
 
-  async status(): Promise<GitStatusData> {
-    const repo = await this.findRepoRoot();
+  async status(root = this.root, signal?: AbortSignal): Promise<GitStatusData> {
+    const repo = await this.findRepoRoot(root, signal);
+    signal?.throwIfAborted();
     if (!repo) {
       return emptyGitStatus();
     }
-    this.repoRootReal = repo;
+    if (this.rootPath === root) {
+      this.repoRootReal = repo;
+    }
     const result = await runGit(
-      this.root,
+      root,
       ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
-      { readOnly: false }
+      { signal }
     );
     const status = parseGitStatus(result.stdout);
-    status.operation = await this.detectOperation();
+    status.operation = this.detectOperation(root);
     return status;
   }
 
@@ -456,6 +518,53 @@ export class GitService {
       await runGit(this.root, ['log', '-1', '--pretty=%s'], { readOnly: true })
     ).stdout.trim();
     return { hash, subject };
+  }
+
+  async push(): Promise<GitStatusData> {
+    const root = this.root;
+    if (!(await this.findRepoRoot(root))) {
+      throw new AppError('GIT_NOT_REPO', '这个目录还不是 Git 仓库');
+    }
+    await runGit(root, ['push'], { timeout: 120_000 });
+    return this.status(root);
+  }
+
+  async pull(): Promise<GitStatusData> {
+    const root = this.root;
+    if (!(await this.findRepoRoot(root))) {
+      throw new AppError('GIT_NOT_REPO', '这个目录还不是 Git 仓库');
+    }
+    await runGit(root, ['pull', '--no-rebase', '--no-edit'], { timeout: 120_000 });
+    return this.status(root);
+  }
+
+  fetchRemote(): Promise<GitStatusData> {
+    if (this.remoteFetch) {
+      return this.remoteFetch.task;
+    }
+    const controller = new AbortController();
+    const task = this.runRemoteFetch(this.root, controller.signal).finally(() => {
+      if (this.remoteFetch?.controller === controller) {
+        this.remoteFetch = null;
+      }
+    });
+    this.remoteFetch = { controller, task };
+    return task;
+  }
+
+  private cancelRemoteFetch(): void {
+    this.remoteFetch?.controller.abort();
+    this.remoteFetch = null;
+  }
+
+  private async runRemoteFetch(root: string, signal: AbortSignal): Promise<GitStatusData> {
+    if (!(await this.findRepoRoot(root, signal))) {
+      throw new AppError('GIT_NOT_REPO', '这个目录还不是 Git 仓库');
+    }
+    signal.throwIfAborted();
+    await runGit(root, ['fetch', '--prune', '--quiet'], { signal, timeout: 30_000 });
+    signal.throwIfAborted();
+    return this.status(root, signal);
   }
 
   async fileDiff(path: string, staged: boolean): Promise<GitDiff> {

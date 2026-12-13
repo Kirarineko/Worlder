@@ -1,6 +1,7 @@
 import { LANDMARK_ICONS } from './landmark-icons';
 
 const DEFAULT_ICON_COLOR = '#64d2ff';
+export const LANDMARK_ICON_CACHE_LIMIT = 512;
 
 function escapeAttribute(value: unknown): string {
   return String(value)
@@ -39,7 +40,7 @@ function renderNodes(nodes: unknown): string {
 
 export function normalizeLandmarkIconColor(value: unknown): string {
   return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
-    ? value
+    ? value.toLowerCase()
     : DEFAULT_ICON_COLOR;
 }
 
@@ -63,13 +64,22 @@ export function landmarkIconDataUrl(id: string, color: string): string {
   const key = `${id}:${safeColor}`;
   const cached = urlCache.get(key);
   if (cached) {
+    urlCache.delete(key);
+    urlCache.set(key, cached);
     return cached;
   }
   const markup = landmarkIconMarkup(id, safeColor, 28);
-  const url = markup
-    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
-    : '';
+  if (!markup) {
+    return '';
+  }
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
   urlCache.set(key, url);
+  if (urlCache.size > LANDMARK_ICON_CACHE_LIMIT) {
+    const oldest = urlCache.keys().next();
+    if (!oldest.done) {
+      urlCache.delete(oldest.value);
+    }
+  }
   return url;
 }
 

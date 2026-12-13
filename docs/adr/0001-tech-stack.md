@@ -24,7 +24,7 @@ Worlder 是一个基于 Git 的世界观管理器，需要本地文件访问、G
 - Chromium 156.0.8078.100
 - Node.js 24.22.2 (Electron 内置)
 - UI 规范要求全部组件使用 `corner-shape: squircle`, Chromium 139 起支持, 当前基线满足要求
-- 当前仓库尚未声明 Electron 依赖; 进入实现阶段时锁定 45.3.2 或更高版本
+- 当前依赖锁定 Electron 45.3.2.
 
 ## 已补充决定
 
@@ -35,7 +35,7 @@ Worlder 是一个基于 Git 的世界观管理器，需要本地文件访问、G
 
 基础框架实现时确认：
 
-- 构建: electron-vite 6 + Vite 8, 打包工具后置.
+- 构建: electron-vite 6 + Vite 8. 使用 electron-builder 配置 Windows NSIS 和 Linux AppImage, deb, rpm.
 - 包管理器: pnpm 11.
 - 测试: Vitest, 覆盖共享解析, Git 服务, 世界服务和保存队列.
 - 文档编辑器: CodeMirror 6 原文编辑, react-markdown 预览.
@@ -48,7 +48,7 @@ Worlder 是一个基于 Git 的世界观管理器，需要本地文件访问、G
 
 以下事项等后续方案确认后, 以新的 ADR 记录:
 
-- 安装包, 自动更新, 代码签名与发布流程.
+- 自动更新, 代码签名与正式发布流程.
 - 索引持久化: 是否需要 SQLite 或其他本地索引.
 - 地图与时间线的具体渲染性能方案.
 

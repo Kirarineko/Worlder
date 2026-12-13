@@ -3,7 +3,8 @@ import type {
   EditorPreferences,
   GitPreferences,
   LayoutPreferences,
-  PreferencesPatch
+  PreferencesPatch,
+  TabsPreferences
 } from './types';
 
 export const DEFAULT_EDITOR_PREFERENCES: EditorPreferences = {
@@ -20,10 +21,15 @@ export const DEFAULT_GIT_PREFERENCES: GitPreferences = {
   executable: ''
 };
 
+export const DEFAULT_TABS_PREFERENCES: TabsPreferences = {
+  wheelReversed: false
+};
+
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   editor: DEFAULT_EDITOR_PREFERENCES,
   layout: DEFAULT_LAYOUT_PREFERENCES,
-  git: DEFAULT_GIT_PREFERENCES
+  git: DEFAULT_GIT_PREFERENCES,
+  tabs: DEFAULT_TABS_PREFERENCES
 };
 
 export function normalizeEditorPreferences(
@@ -66,12 +72,21 @@ export function normalizeGitPreferences(
   };
 }
 
+export function normalizeTabsPreferences(
+  value: Partial<TabsPreferences> | null | undefined
+): TabsPreferences {
+  return {
+    wheelReversed: value?.wheelReversed === true
+  };
+}
+
 export function normalizeAppPreferences(value: unknown): AppPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {
       editor: { ...DEFAULT_EDITOR_PREFERENCES },
       layout: { ...DEFAULT_LAYOUT_PREFERENCES },
-      git: { ...DEFAULT_GIT_PREFERENCES }
+      git: { ...DEFAULT_GIT_PREFERENCES },
+      tabs: { ...DEFAULT_TABS_PREFERENCES }
     };
   }
   const raw = value as Record<string, unknown>;
@@ -87,10 +102,15 @@ export function normalizeAppPreferences(value: unknown): AppPreferences {
     raw.git && typeof raw.git === 'object' && !Array.isArray(raw.git)
       ? (raw.git as Partial<GitPreferences>)
       : undefined;
+  const tabs =
+    raw.tabs && typeof raw.tabs === 'object' && !Array.isArray(raw.tabs)
+      ? (raw.tabs as Partial<TabsPreferences>)
+      : undefined;
   return {
     editor: normalizeEditorPreferences(editor),
     layout: normalizeLayoutPreferences(layout),
-    git: normalizeGitPreferences(git)
+    git: normalizeGitPreferences(git),
+    tabs: normalizeTabsPreferences(tabs)
   };
 }
 
@@ -110,6 +130,10 @@ export function mergeAppPreferences(
     git: normalizeGitPreferences({
       ...current.git,
       ...(patch?.git ?? {})
+    }),
+    tabs: normalizeTabsPreferences({
+      ...current.tabs,
+      ...(patch?.tabs ?? {})
     })
   };
 }

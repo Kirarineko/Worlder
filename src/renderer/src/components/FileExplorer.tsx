@@ -14,13 +14,20 @@ interface Props {
   onToggleDirectory: (path: string) => void;
   onSelectPath: (path: string) => void;
   onOpenFile: (path: string) => void;
-  onContextMenu: (event: React.MouseEvent, node: FileNode) => void;
+  onContextMenu: (
+    event: React.MouseEvent,
+    node: FileNode,
+    selectedPaths?: string[]
+  ) => void;
   onBlankContextMenu: (event: React.MouseEvent, parentPath: string) => void;
   onMoveEntry: (path: string, targetParentPath: string) => void;
   onNewFile: (parentPath: string) => void;
   onNewFolder: (parentPath: string) => void;
   onRefresh: () => void;
   onCollapseAll: () => void;
+  renamingPath?: string | null;
+  onRenameSubmit?: (path: string, name: string) => Promise<boolean> | boolean;
+  onRenameCancel?: () => void;
 }
 
 function findNode(nodes: FileNode[], path: string): FileNode | null {
@@ -55,7 +62,10 @@ export function FileExplorer({
   onNewFile,
   onNewFolder,
   onRefresh,
-  onCollapseAll
+  onCollapseAll,
+  renamingPath,
+  onRenameSubmit,
+  onRenameCancel
 }: Props) {
   if (!section) {
     return (
@@ -147,6 +157,10 @@ export function FileExplorer({
           onBlankContextMenu={(event) => onBlankContextMenu(event, section.path)}
           onMoveEntry={onMoveEntry}
           rootPath={section.path}
+          multiSelect
+          renamingPath={renamingPath}
+          onRenameSubmit={onRenameSubmit}
+          onRenameCancel={onRenameCancel}
         />
       )}
     </div>

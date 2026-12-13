@@ -54,7 +54,8 @@ function emptySettings(): SettingsData {
     preferences: {
       editor: { ...DEFAULT_APP_PREFERENCES.editor },
       layout: { ...DEFAULT_APP_PREFERENCES.layout },
-      git: { ...DEFAULT_APP_PREFERENCES.git }
+      git: { ...DEFAULT_APP_PREFERENCES.git },
+      tabs: { ...DEFAULT_APP_PREFERENCES.tabs }
     },
     recentFiles: {},
     assistant: { providers: [], defaultModel: null, accessMode: 'standard' }

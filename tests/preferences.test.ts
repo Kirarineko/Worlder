@@ -5,7 +5,8 @@ import {
   normalizeAppPreferences,
   normalizeEditorPreferences,
   normalizeGitPreferences,
-  normalizeLayoutPreferences
+  normalizeLayoutPreferences,
+  normalizeTabsPreferences
 } from '../src/shared/preferences';
 
 describe('preferences', () => {
@@ -31,12 +32,24 @@ describe('preferences', () => {
     expect(normalizeAppPreferences(null)).toEqual({
       editor: DEFAULT_APP_PREFERENCES.editor,
       layout: DEFAULT_APP_PREFERENCES.layout,
-      git: DEFAULT_APP_PREFERENCES.git
+      git: DEFAULT_APP_PREFERENCES.git,
+      tabs: DEFAULT_APP_PREFERENCES.tabs
     });
     expect(normalizeAppPreferences({ editor: 'bad', layout: [] })).toEqual({
       editor: DEFAULT_APP_PREFERENCES.editor,
       layout: DEFAULT_APP_PREFERENCES.layout,
-      git: DEFAULT_APP_PREFERENCES.git
+      git: DEFAULT_APP_PREFERENCES.git,
+      tabs: DEFAULT_APP_PREFERENCES.tabs
+    });
+  });
+
+  it('normalizes tab scrolling preferences', () => {
+    expect(normalizeTabsPreferences(undefined)).toEqual({ wheelReversed: false });
+    expect(normalizeTabsPreferences({ wheelReversed: true })).toEqual({
+      wheelReversed: true
+    });
+    expect(normalizeTabsPreferences({ wheelReversed: 'yes' } as never)).toEqual({
+      wheelReversed: false
     });
   });
 
@@ -53,12 +66,14 @@ describe('preferences', () => {
       editor: { fontSize: 16 },
       layout: { explorerWidth: 320 },
       git: { executable: 'C:/Git/cmd/git.exe' },
+      tabs: { wheelReversed: true },
       unknown: true
     } as never);
     expect(next.editor.fontSize).toBe(16);
     expect(next.editor.lineHeight).toBe(1.7);
     expect(next.layout.explorerWidth).toBe(320);
     expect(next.git.executable).toBe('C:/Git/cmd/git.exe');
+    expect(next.tabs.wheelReversed).toBe(true);
     expect('unknown' in next).toBe(false);
   });
 });

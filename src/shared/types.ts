@@ -1,4 +1,25 @@
-export type SectionPreset = 'basic' | 'character' | 'city' | 'history' | 'creature' | 'map';
+export type CustomSectionPreset = 'custom-tree' | 'custom-card' | 'custom-timeline';
+export type SectionPreset =
+  | 'basic'
+  | 'character'
+  | 'city'
+  | 'history'
+  | 'creature'
+  | 'map'
+  | CustomSectionPreset;
+
+export interface SectionFacetGroup {
+  id: string;
+  label: string;
+}
+
+export interface CreateSectionInput {
+  title: string;
+  path: string;
+  icon: string;
+  preset: CustomSectionPreset;
+  facetGroups: string[];
+}
 
 export interface WorldSectionConfig {
   id: string;
@@ -7,6 +28,8 @@ export interface WorldSectionConfig {
   path: string;
   order: number;
   baseFile?: string;
+  icon?: string;
+  facetGroups?: SectionFacetGroup[];
   calendar?: string;
   levels?: string[];
   primaryMapId?: string;
@@ -54,6 +77,19 @@ export interface SectionEntry {
 export interface CreateSectionEntryInput {
   sectionId: string;
   name: string;
+  title?: string;
+  description?: string;
+  date?: string;
+  tags?: Record<string, string[]>;
+}
+
+export interface UpdateSectionEntryInput {
+  sectionId: string;
+  path: string;
+  title: string;
+  description: string;
+  date?: string;
+  tags: Record<string, string[]>;
 }
 
 export interface CreatureSpeciesNode {
@@ -598,16 +634,22 @@ export interface GitPreferences {
   executable: string;
 }
 
+export interface TabsPreferences {
+  wheelReversed: boolean;
+}
+
 export interface AppPreferences {
   editor: EditorPreferences;
   layout: LayoutPreferences;
   git: GitPreferences;
+  tabs: TabsPreferences;
 }
 
 export interface PreferencesPatch {
   editor?: Partial<EditorPreferences>;
   layout?: Partial<LayoutPreferences>;
   git?: Partial<GitPreferences>;
+  tabs?: Partial<TabsPreferences>;
 }
 
 export interface GitRuntimeInfo {

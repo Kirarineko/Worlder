@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
 }));
 
 import { WorldService } from '../src/main/world';
+import { Workspace } from '../src/main/workspace';
 
 const dirs: string[] = [];
 const PNG_1X1 =
@@ -39,6 +40,21 @@ afterEach(async () => {
 });
 
 describe('WorldService', () => {
+  it('cancels old searches when a new search starts or the world closes', async () => {
+    const root = await makeRoot();
+    const workspace = new Workspace();
+    await workspace.world.create(root);
+    await writeFile(join(root, '基础', 'note.md'), 'latest match');
+
+    const old = workspace.search('old');
+    const latest = workspace.search('latest');
+    await expect(old).resolves.toBeNull();
+    await expect(latest).resolves.toMatchObject({ matches: [{ path: '基础/note.md' }] });
+
+    const pending = workspace.search('latest');
+    workspace.close();
+    await expect(pending).resolves.toBeNull();
+  });
   it('creates and opens a world with basic, character, city, creature, history and map sections', async () => {
     const root = await makeRoot();
     const service = new WorldService();
@@ -213,6 +229,164 @@ describe('WorldService', () => {
     await expect(
       service.createSectionEntry({ sectionId: 'sec_basic', name: '错误条目' })
     ).rejects.toThrow();
+  });
+
+  it('creates configurable sections and saves generic card metadata in frontmatter', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    const world = await service.createSection({
+      title: '势力',
+      path: '势力',
+      icon: 'Swords',
+      preset: 'custom-card',
+      facetGroups: ['类别', '区域']
+    });
+    const section = world.sections.find((item) => item.path === '势力');
+    expect(section).toMatchObject({
+      preset: 'custom-card',
+      title: '势力',
+      path: '势力',
+      icon: 'Swords',
+      facetGroups: [
+        { id: 'tag_1', label: '类别' },
+        { id: 'tag_2', label: '区域' }
+      ],
+      implemented: true,
+      entryCount: 0
+    });
+
+    const created = await service.createSectionEntry({
+      sectionId: section?.id ?? '',
+      name: '云岚商会',
+      title: '云岚商会',
+      description: '跨越山海经营货运与商路.',
+      tags: { tag_1: ['商会'], tag_2: ['北境', '海岸'] }
+    });
+    const entries = await service.listSectionEntries(section?.id ?? '');
+    expect(entries[0]).toMatchObject({
+      name: '云岚商会',
+      data: {
+        title: '云岚商会',
+        description: '跨越山海经营货运与商路.',
+        tags: { tag_1: ['商会'], tag_2: ['北境', '海岸'] }
+      }
+    });
+
+    await service.updateSectionEntry({
+      sectionId: section?.id ?? '',
+      path: created.path,
+      title: '云岚商会同盟',
+      description: '负责北境的贸易与货运.',
+      tags: { tag_1: ['商会', '贸易'], tag_2: ['北境'] }
+    });
+    const updated = await service.listSectionEntries(section?.id ?? '');
+    expect(updated[0]).toMatchObject({
+      name: '云岚商会同盟',
+      data: {
+        description: '负责北境的贸易与货运.',
+        tags: { tag_1: ['商会', '贸易'], tag_2: ['北境'] }
+      }
+    });
+    const baseText = await readFile(join(root, '势力', '云岚商会', '基础档案.md'), 'utf8');
+    expect(baseText).toContain('# 云岚商会');
+
+    const reopened = await new WorldService().open(root);
+    expect(reopened.sections.find((item) => item.path === '势力')).toMatchObject({
+      preset: 'custom-card',
+      icon: 'Swords',
+      facetGroups: [{ id: 'tag_1', label: '类别' }, { id: 'tag_2', label: '区域' }]
+    });
+  });
+
+  it('creates generic timeline entries and rejects colliding section paths', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+
+    await expect(service.createSection({
+      title: '重复',
+      path: '基础',
+      icon: 'Clock3',
+      preset: 'custom-timeline',
+      facetGroups: []
+    })).rejects.toThrow();
+
+    const world = await service.createSection({
+      title: '纪事',
+      path: '纪事',
+      icon: 'Clock3',
+      preset: 'custom-timeline',
+      facetGroups: ['类别']
+    });
+    const section = world.sections.find((item) => item.path === '纪事');
+    const created = await service.createSectionEntry({
+      sectionId: section?.id ?? '',
+      name: '迁都',
+      title: '迁都新城',
+      date: '纪元 14 年',
+      description: '王廷迁往北方新城.',
+      tags: { tag_1: ['政治'] }
+    });
+    const entries = await service.listSectionEntries(section?.id ?? '');
+    expect(entries[0]).toMatchObject({
+      name: '迁都新城',
+      data: { date: '纪元 14 年', description: '王廷迁往北方新城.', tags: { tag_1: ['政治'] } }
+    });
+
+    await service.updateSectionEntry({
+      sectionId: section?.id ?? '',
+      path: created.path,
+      title: '迁都完成',
+      date: '纪元 15 年',
+      description: '新的都城正式启用.',
+      tags: { tag_1: ['政治', '城市'] }
+    });
+    expect((await service.listSectionEntries(section?.id ?? ''))[0]?.data).toMatchObject({
+      date: '纪元 15 年',
+      title: '迁都完成',
+      tags: { tag_1: ['政治', '城市'] }
+    });
+  });
+
+  it('deletes custom sections to the trash and protects built-in sections', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const world = await service.createSection({
+      title: '废案',
+      path: '废案',
+      icon: 'Archive',
+      preset: 'custom-tree',
+      facetGroups: []
+    });
+    await writeFile(join(root, '废案', '笔记.md'), '内容');
+    const section = world.sections.find((item) => item.path === '废案');
+    const afterDelete = await service.deleteSection(section?.id ?? '');
+
+    expect(afterDelete.sections.some((item) => item.id === section?.id)).toBe(false);
+    expect(existsSync(join(root, '废案'))).toBe(false);
+    expect(mocks.trashItem).toHaveBeenCalledWith(join(root, `.worlder-delete-${section?.id}`));
+    await expect(service.deleteSection('sec_basic')).rejects.toThrow('内置板块不能删除');
+  });
+
+  it('removes a custom section from configuration when its directory is already missing', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const world = await service.createSection({
+      title: '失效板块',
+      path: '失效板块',
+      icon: 'Archive',
+      preset: 'custom-tree',
+      facetGroups: []
+    });
+    const section = world.sections.find((item) => item.path === '失效板块');
+    await rm(join(root, '失效板块'), { recursive: true, force: true });
+
+    const updated = await service.deleteSection(section?.id ?? '');
+    expect(updated.sections.some((item) => item.id === section?.id)).toBe(false);
   });
 
   it('creates and lists a seven-level creature taxonomy', async () => {
@@ -1004,6 +1178,29 @@ describe('WorldService', () => {
     const snapshot = await service.listMaps('sec_map');
     expect(snapshot.maps.find((map) => map.slug === '没有配置')?.error).toContain('map.json');
     await expect(service.readMap('sec_map', '../')).rejects.toThrow();
+  });
+
+  it('rejects oversized imports and preserves existing map layers when its image is too large', async () => {
+    const root = await makeRoot();
+    const service = new WorldService();
+    await service.create(root);
+    const imagePath = join(root, 'source.png');
+    const image = Buffer.from(PNG_1X1, 'base64');
+    await writeFile(imagePath, image);
+    await service.createMap({ sectionId: 'sec_map', name: 'Existing', imagePath });
+
+    image.writeUInt32BE(10000, 16);
+    image.writeUInt32BE(10000, 20);
+    await writeFile(imagePath, image);
+    await expect(
+      service.createMap({ sectionId: 'sec_map', name: 'Large', imagePath })
+    ).rejects.toThrow('底图尺寸超限');
+
+    await writeFile(join(root, '地图', 'Existing', 'base.png'), image);
+    const detail = await service.readMap('sec_map', 'Existing');
+    expect(detail.imagePath).toBeNull();
+    expect(detail.warnings.join(' ')).toContain('底图尺寸超限');
+    expect(detail.layers.length).toBeGreaterThan(0);
   });
 
   it('rejects paths outside the world or outside sections', async () => {

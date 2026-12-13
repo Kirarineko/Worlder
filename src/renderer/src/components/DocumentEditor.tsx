@@ -9,7 +9,7 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import { assetUrl } from '@shared/api';
-import { parseFrontmatter } from '@shared/frontmatter';
+import { parseFrontmatter, setFrontmatterField } from '@shared/frontmatter';
 import { registerFlushHandler } from '../state/saveRegistry';
 import type { FileTab } from '../state/types';
 import { CodeEditor } from './CodeEditor';
@@ -55,36 +55,29 @@ export function DocumentEditor({
   editorFontSize,
   editorLineHeight
 }: Props) {
-  const pendingRef = useRef<string | null>(null);
-  const timerRef = useRef<number | null>(null);
   const pathRef = useRef(tab.path);
+  const contentRef = useRef(tab.content);
+  const dirtyRef = useRef(tab.dirty);
   const saveRef = useRef(onSave);
   const mountedRef = useRef(true);
   const [saving, setSaving] = useState(false);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
   pathRef.current = tab.path;
+  contentRef.current = tab.content;
+  dirtyRef.current = tab.dirty;
   saveRef.current = onSave;
 
   const flush = useCallback(async (): Promise<boolean> => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const content = pendingRef.current;
-    if (content === null) {
+    if (!dirtyRef.current) {
       return true;
     }
-    pendingRef.current = null;
     if (mountedRef.current) {
       setSaving(true);
     }
-    const ok = await saveRef.current(pathRef.current, content);
+    const ok = await saveRef.current(pathRef.current, contentRef.current);
     if (mountedRef.current) {
       setSaving(false);
-    }
-    if (!ok && pendingRef.current === null) {
-      pendingRef.current = content;
     }
     return ok;
   }, []);
@@ -98,23 +91,11 @@ export function DocumentEditor({
     return () => {
       unregister();
       mountedRef.current = false;
-      void flushRef.current();
     };
   }, [tab.id]);
 
-  const scheduleSave = (content: string) => {
-    pendingRef.current = content;
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-    }
-    timerRef.current = window.setTimeout(() => {
-      void flushRef.current();
-    }, 650);
-  };
-
   const handleChange = (content: string) => {
     onChange(content);
-    scheduleSave(content);
   };
 
   const info = useMemo(() => parseFrontmatter(tab.content), [tab.content]);
@@ -166,20 +147,14 @@ export function DocumentEditor({
               <button
                 type="button"
                 className={tab.mode === 'source' ? 'active' : ''}
-                onClick={() => {
-                  void flushRef.current();
-                  onMode('source');
-                }}
+                onClick={() => onMode('source')}
               >
                 原文
               </button>
               <button
                 type="button"
                 className={tab.mode === 'preview' ? 'active' : ''}
-                onClick={() => {
-                  void flushRef.current();
-                  onMode('preview');
-                }}
+                onClick={() => onMode('preview')}
               >
                 预览
               </button>
@@ -188,8 +163,8 @@ export function DocumentEditor({
           {isText && info.exists && (
             <button
               type="button"
-              className={`icon-button ${showPropertyPanel ? 'active' : ''}`}
-              title={showPropertyPanel ? '隐藏属性面板' : '显示属性并隐藏 YAML'}
+              className={`button small properties-toggle${showPropertyPanel ? ' active' : ''}`}
+              title={showPropertyPanel ? '隐藏属性面板' : '打开属性编辑器'}
               onClick={() => {
                 if (showPropertyPanel) {
                   onSetProperties(false);
@@ -199,7 +174,8 @@ export function DocumentEditor({
                 }
               }}
             >
-              <SlidersHorizontal size={14} />
+              <SlidersHorizontal size={13} />
+              属性
             </button>
           )}
           <button
@@ -281,6 +257,12 @@ export function DocumentEditor({
             {showPropertyPanel && (
               <FrontmatterPanel
                 info={info}
+                onUpdateField={(key, value) => {
+                  const next = setFrontmatterField(tab.content, key, value);
+                  if (next !== tab.content) {
+                    handleChange(next);
+                  }
+                }}
                 onHide={() => onSetProperties(false)}
                 onEditSource={() => {
                   if (tab.mode !== 'source') {
@@ -309,7 +291,6 @@ export function DocumentEditor({
                 onChange={handleEditorChange}
                 onCursor={(line, column) => onCursor(line, column)}
                 onSave={() => void flushRef.current()}
-                onBlur={() => void flushRef.current()}
                 fontSize={editorFontSize}
                 lineHeight={editorLineHeight}
                 lineOffset={hideYaml ? info.lineOffset : 0}

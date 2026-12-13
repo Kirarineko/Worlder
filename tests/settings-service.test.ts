@@ -47,16 +47,19 @@ describe('SettingsService', () => {
         editor: { fontSize: number; lineHeight: number };
         layout: { explorerWidth: number };
         git: { executable: string };
+        tabs: { wheelReversed: boolean };
       };
     };
     expect(raw.preferences.editor).toEqual({ fontSize: 18, lineHeight: 2 });
     expect(raw.preferences.layout.explorerWidth).toBe(320);
     expect(raw.preferences.git.executable).toBe('');
+    expect(raw.preferences.tabs.wheelReversed).toBe(false);
 
     const reopened = new SettingsService();
     expect(reopened.preferences().editor.fontSize).toBe(18);
     expect(reopened.preferences().layout.explorerWidth).toBe(320);
     expect(reopened.preferences().git.executable).toBe('');
+    expect(reopened.preferences().tabs.wheelReversed).toBe(false);
   });
 
   it('stores recent files per world and keeps them after restart', async () => {

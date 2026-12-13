@@ -1,6 +1,6 @@
 # ADR-0002: AI 辅助创作的集成方式 (OpenCode SDK)
 
-- **状态**: 方向已确认; 基础助手已实现, 世界专用能力和文件级回滚待做; 权限模型在 2026-11-30 更新
+- **状态**: 基础助手和内置提示词已实现. 世界专用能力和文件级回滚待做.
 - **日期**: 2026-11-15
 - **更新**: 2026-11-30
 - **相关**: [ADR-0001 技术栈基线](0001-tech-stack.md), [内置助手设计](../design/assistant.md), [AGENTS.md](../../AGENTS.md)
@@ -169,7 +169,7 @@ World Operations 仍然需要, 但它是 OpenCode 的定制工具, 不是对外�
 
 ### 5. 系统提示词可以完全替换
 
-当前状态: 未实现, 仍使用 OpenCode 默认 prompt.
+当前实现会按模型选择 Worlder 内置提示词, 在 context, compaction 和 generate 中替换首段系统提示词, 保留其余上下文. Explore 和 Summary 有专用提示词. title hook 仍使用 SDK 默认行为. 实现细节见 [内置助手设计](../design/assistant.md#系统提示词).
 
 有两种层级:
 
@@ -296,7 +296,7 @@ Git 规则:
 
 1. **SDK 与进程**: Electron utility process 启动 `@opencode/sdk`, 固定 2.3.2, 确认无 HTTP 监听, 打包原生模块. (已实现)
 2. **配置与权限**: provider, model, key, OpenCode 配置, 默认权限, Git deny 规则, 插件信任流程. (基础已实现; 规则编辑和插件信任未实现)
-3. **系统提示词**: `worlder` agent, context hook, compaction/generate/title 覆盖, 多 provider 回归. (未实现)
+3. **系统提示词**: 已接入内置提示词和部分 hook. 提示词编辑界面与更多 provider 回归仍待做.
 4. **右侧栏**: session, 流式事件, 工具卡片, 审批, diff, subagent, checkpoint. (基础已实现; subagent 专门 UI 和 checkpoint 未完成)
 5. **定制工具**: World Operations 文档检索, 地图检索与编辑, 时间线和一致性检查. (未实现)
 6. **场景打磨**: 续写, 生成条目, 一致性检查, 地图区域描述. (未开始)

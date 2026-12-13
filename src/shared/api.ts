@@ -23,6 +23,7 @@ import type {
   CreateHistoryEventResult,
   CreateMapInput,
   CreateMapResult,
+  CreateSectionInput,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
@@ -51,6 +52,7 @@ import type {
   SaveMapLayerInput,
   SearchResponse,
   SectionEntry,
+  UpdateSectionEntryInput,
   UpdateMapMetaInput,
   UpdateMapOrganizationInput,
   WorldChangeEvent,
@@ -69,7 +71,10 @@ export interface WorlderApi {
   refreshWorld(): Promise<WorldInfo>;
   listTree(sectionId: string): Promise<FileNode[]>;
   listSectionEntries(sectionId: string): Promise<SectionEntry[]>;
+  createSection(input: CreateSectionInput): Promise<WorldInfo>;
+  deleteSection(sectionId: string): Promise<WorldInfo>;
   createSectionEntry(input: CreateSectionEntryInput): Promise<CreateSectionEntryResult>;
+  updateSectionEntry(input: UpdateSectionEntryInput): Promise<void>;
   listCreatureTree(sectionId: string): Promise<CreatureSnapshot>;
   createCreature(input: CreateCreatureInput): Promise<CreateCreatureResult>;
   createTaxon(input: CreateTaxonInput): Promise<CreateTaxonResult>;
@@ -97,7 +102,8 @@ export interface WorlderApi {
   copyText(text: string): Promise<void>;
   updateWorldTitle(title: string): Promise<WorldInfo>;
   updateSectionTitle(sectionId: string, title: string): Promise<WorldInfo>;
-  search(query: string): Promise<SearchResponse>;
+  search(query: string): Promise<SearchResponse | null>;
+  cancelSearch(): Promise<void>;
   recentFiles(): Promise<string[]>;
   setRecentFiles(files: string[]): Promise<void>;
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
@@ -155,6 +161,9 @@ export interface WorlderApi {
   gitUnstage(paths: string[]): Promise<GitStatusData>;
   gitDiscard(paths: string[]): Promise<GitStatusData>;
   gitCommit(message: string, amend: boolean): Promise<GitCommitResult>;
+  gitPush(): Promise<GitStatusData>;
+  gitPull(): Promise<GitStatusData>;
+  gitFetch(): Promise<GitStatusData>;
   gitFileDiff(path: string, staged: boolean): Promise<GitDiff>;
   gitCommitDiff(hash: string): Promise<GitDiff>;
   gitCreateBranch(name: string): Promise<GitStatusData>;

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { watch, type FSWatcher } from 'node:fs';
 import { toPosixPath } from '../shared/paths';
-import type { WorldChangeEvent, WorldInfo } from '../shared/types';
+import type { SearchResponse, WorldChangeEvent, WorldInfo } from '../shared/types';
 import { errorMessage } from './errors';
 import { GitService } from './git';
 import { WorldService } from './world';
@@ -13,8 +13,10 @@ export class Workspace extends EventEmitter<{ changed: [WorldChangeEvent] }> {
   private timer: NodeJS.Timeout | null = null;
   private pendingPaths = new Set<string>();
   private pendingGit = false;
+  private searchController: AbortController | null = null;
 
   async open(root: string): Promise<WorldInfo> {
+    this.cancelSearch();
     this.stopWatcher();
     try {
       const info = await this.world.open(root);
@@ -30,6 +32,7 @@ export class Workspace extends EventEmitter<{ changed: [WorldChangeEvent] }> {
   }
 
   async create(root: string): Promise<WorldInfo> {
+    this.cancelSearch();
     this.stopWatcher();
     try {
       const info = await this.world.create(root);
@@ -51,9 +54,33 @@ export class Workspace extends EventEmitter<{ changed: [WorldChangeEvent] }> {
   }
 
   close(): void {
+    this.cancelSearch();
     this.stopWatcher();
     this.world.close();
     this.git.clear();
+  }
+
+  async search(query: string): Promise<SearchResponse | null> {
+    this.cancelSearch();
+    const controller = new AbortController();
+    this.searchController = controller;
+    try {
+      return await this.world.search(query, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return null;
+      }
+      throw error;
+    } finally {
+      if (this.searchController === controller) {
+        this.searchController = null;
+      }
+    }
+  }
+
+  cancelSearch(): void {
+    this.searchController?.abort();
+    this.searchController = null;
   }
 
   private startWatcher(): void {

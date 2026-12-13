@@ -20,9 +20,11 @@ import {
   DEFAULT_BASE_FILE,
   asString,
   fieldStrings,
-  isCardPreset
+  isCardPreset,
+  isEntryPreset
 } from '../shared/entries';
 import { parseFrontmatter } from '../shared/frontmatter';
+import { setFrontmatterField } from '../shared/frontmatter';
 import {
   HISTORY_ERA_DIRS,
   defaultHistoryCalendar,
@@ -33,6 +35,7 @@ import {
   sortHistoryEvents
 } from '../shared/history';
 import { SECTION_IMPLEMENTED } from '../shared/ipc';
+import { isSectionIconId, normalizeFacetGroups } from '../shared/sections';
 import {
   basenameWorldPath,
   dirnameWorldPath,
@@ -49,6 +52,7 @@ import type {
   CreateHistoryEventResult,
   CreateMapInput,
   CreateMapResult,
+  CreateSectionInput,
   CreateSectionEntryInput,
   CreateSectionEntryResult,
   CreateTaxonInput,
@@ -78,6 +82,7 @@ import type {
   SectionPreset,
   UpdateMapMetaInput,
   UpdateMapOrganizationInput,
+  UpdateSectionEntryInput,
   WorldConfig,
   WorldInfo,
   WorldSectionConfig
@@ -96,7 +101,17 @@ import {
 } from './maps';
 import { isImagePath, mimeForPath } from './mime';
 
-const PRESETS = new Set<SectionPreset>(['basic', 'character', 'city', 'history', 'creature', 'map']);
+const PRESETS = new Set<SectionPreset>([
+  'basic',
+  'character',
+  'city',
+  'history',
+  'creature',
+  'map',
+  'custom-tree',
+  'custom-card',
+  'custom-timeline'
+]);
 const IGNORED_NAMES = new Set(['.git', '.worlder', 'node_modules', '.DS_Store', 'Thumbs.db']);
 const CARD_SECTION_LIMIT = 2000;
 const MAX_TEXT_BYTES = 8 * 1024 * 1024;
@@ -304,6 +319,55 @@ function taxonTemplate(name: string, summary: string): string {
   return `---\n${yaml}\n---\n\n# ${name}\n\n在这里写下这个分类的共同特征和划分依据.\n`;
 }
 
+function customEntryTemplate(
+  section: WorldSectionConfig,
+  input: CreateSectionEntryInput
+): string {
+  const title = validateCardText(input.title ?? input.name, 'title', 120);
+  if (!title) {
+    throw new AppError('INVALID_ARGUMENT', '卡片标题不能为空');
+  }
+  const description = validateCardText(input.description ?? '', 'description', 4000);
+  const tags = Object.fromEntries(
+    (section.facetGroups ?? []).map((group) => [
+      group.id,
+      normalizeTagValues(input.tags?.[group.id])
+    ])
+  );
+  const data: Record<string, unknown> = {
+    id: createEntryId(),
+    type: section.preset === 'custom-timeline' ? 'worlder-timeline-entry' : 'worlder-card',
+    title,
+    description,
+    tags
+  };
+  if (section.preset === 'custom-timeline') {
+    data.date = validateCardText(input.date ?? '', 'date', 100);
+  }
+  const yaml = stringify(data).trimEnd();
+  return `---\n${yaml}\n---\n\n# ${title}\n\n`;
+}
+
+function normalizeTagValues(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return [...new Set(
+    value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0 && item.length <= 80)
+  )].slice(0, 30);
+}
+
+function validateCardText(value: string, field: string, maxLength: number): string {
+  const text = value.trim();
+  if (text.length > maxLength || (field !== 'description' && /[\r\n\t]/.test(text))) {
+    throw new AppError('INVALID_ARGUMENT', `${field} 内容无效`);
+  }
+  return text;
+}
+
 function summarizeCreatureNodes(nodes: CreatureNode[]): {
   speciesCount: number;
   taxonCount: number;
@@ -383,6 +447,39 @@ function parseWorldConfig(value: unknown, fallbackTitle: string): WorldConfig {
       path: sectionPath,
       order
     };
+    if (isSectionIconId(section.icon)) {
+      result.icon = section.icon;
+    }
+    if (Array.isArray(section.facetGroups)) {
+      const groups = section.facetGroups
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+        )
+        .map((item) => ({
+          id: typeof item.id === 'string' ? item.id.trim() : '',
+          label: typeof item.label === 'string' ? item.label.trim() : ''
+        }));
+      const ids = new Set<string>();
+      const labels = new Set<string>();
+      for (const group of groups) {
+        if (
+          !/^[a-z][a-z0-9_]{0,39}$/.test(group.id) ||
+          !group.label ||
+          group.label.length > 40 ||
+          ids.has(group.id) ||
+          labels.has(group.label)
+        ) {
+          throw new AppError('WORLD_INVALID', `板块 ${sectionTitle} 的标签组无效`);
+        }
+        ids.add(group.id);
+        labels.add(group.label);
+      }
+      result.facetGroups = groups;
+    }
+    if (preset === 'custom-card' || preset === 'custom-timeline') {
+      result.baseFile = DEFAULT_BASE_FILE;
+      result.facetGroups ??= [];
+    }
     if (typeof section.baseFile === 'string' && section.baseFile.trim()) {
       const baseFile = section.baseFile.trim();
       if (/[\\/]/.test(baseFile) || validateEntryName(baseFile)) {
@@ -518,6 +615,78 @@ export class WorldService {
       await this.ensureDefaultSections();
     } catch (error) {
       console.warn('Failed to add default sections:', error);
+    }
+    return this.info();
+  }
+
+  async createSection(input: CreateSectionInput): Promise<WorldInfo> {
+    const title = checkTitle(input.title);
+    const pathError = validateEntryName(input.path);
+    if (pathError) {
+      throw new AppError('NAME_INVALID', pathError);
+    }
+    if (!['custom-tree', 'custom-card', 'custom-timeline'].includes(input.preset)) {
+      throw new AppError('INVALID_ARGUMENT', '板块预设无效');
+    }
+    if (!isSectionIconId(input.icon)) {
+      throw new AppError('INVALID_ARGUMENT', '板块图标无效');
+    }
+    const path = normalizeWorldPath(input.path);
+    const foldedPath = process.platform === 'win32' ? path.toLowerCase() : path;
+    const conflicts = this.worldConfig.sections.some((section) => {
+      const existing = process.platform === 'win32' ? section.path.toLowerCase() : section.path;
+      return (
+        existing === foldedPath ||
+        existing.startsWith(`${foldedPath}/`) ||
+        foldedPath.startsWith(`${existing}/`)
+      );
+    });
+    if (conflicts || ['.git', '.worlder', 'node_modules', 'worlder.json', '.gitignore'].includes(foldedPath)) {
+      throw new AppError('SECTION_PATH_EXISTS', '这个目录与现有板块或保留文件冲突');
+    }
+    if (existsSync(join(this.root, ...path.split('/')))) {
+      throw new AppError('SECTION_PATH_EXISTS', '这个目录已经存在');
+    }
+    const groups =
+      input.preset === 'custom-card' || input.preset === 'custom-timeline'
+        ? input.facetGroups
+            .map((label) => label.trim())
+            .filter(Boolean)
+        : [];
+    if (groups.length > 12 || groups.some((label) => label.length > 40 || /[\r\n\t]/.test(label))) {
+      throw new AppError('INVALID_ARGUMENT', '标签组数量或名称无效');
+    }
+    if (new Set(groups).size !== groups.length) {
+      throw new AppError('INVALID_ARGUMENT', '标签组名称不能重复');
+    }
+    const section: WorldSectionConfig = {
+      id: createEntryId(),
+      preset: input.preset,
+      title,
+      path,
+      order: Math.max(-1, ...this.worldConfig.sections.map((item) => item.order)) + 1,
+      icon: input.icon,
+      ...(input.preset === 'custom-card' || input.preset === 'custom-timeline'
+        ? { baseFile: DEFAULT_BASE_FILE, facetGroups: normalizeFacetGroups(groups) }
+        : {})
+    };
+    const target = join(this.root, ...path.split('/'));
+    await mkdir(target, { recursive: false });
+    this.worldConfig.sections.push(section);
+    this.rawSections.set(section.id, {});
+    try {
+      await this.writeConfigFile();
+    } catch (error) {
+      this.worldConfig.sections = this.worldConfig.sections.filter(
+        (item) => item.id !== section.id
+      );
+      this.rawSections.delete(section.id);
+      await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      throw new AppError(
+        'SECTION_CREATE_FAILED',
+        '无法保存板块设置',
+        error instanceof Error ? error.message : undefined
+      );
     }
     return this.info();
   }
@@ -717,7 +886,7 @@ export class WorldService {
       }
       let entryCount = 0;
       if (exists) {
-        if (isCardPreset(section.preset)) {
+        if (isEntryPreset(section.preset)) {
           entryCount = await this.countEntryDirectories(abs);
         } else if (section.preset === 'creature') {
           entryCount = await this.countCreatureSpecies(
@@ -728,7 +897,7 @@ export class WorldService {
           entryCount = await this.countHistoryEvents(abs);
         } else if (section.preset === 'map') {
           entryCount = await this.countMaps(abs);
-        } else if (section.preset === 'basic') {
+        } else if (section.preset === 'basic' || section.preset === 'custom-tree') {
           entryCount = await this.countFiles(abs);
         }
       }
@@ -986,8 +1155,8 @@ export class WorldService {
 
   async listSectionEntries(sectionId: string): Promise<SectionEntry[]> {
     const { section, abs } = await this.sectionRoot(sectionId);
-    if (!isCardPreset(section.preset)) {
-      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是卡片板块');
+    if (!isEntryPreset(section.preset)) {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不包含条目卡片');
     }
     let info;
     try {
@@ -1045,7 +1214,10 @@ export class WorldService {
       dirName,
       basePath,
       baseExists,
-      name: asString(data?.name) ?? dirName,
+      name:
+        section.preset === 'custom-card' || section.preset === 'custom-timeline'
+          ? asString(data?.title) ?? dirName
+          : asString(data?.name) ?? dirName,
       data,
       error,
       avatarPath: await this.resolveAvatarPath(path, data)
@@ -1074,12 +1246,22 @@ export class WorldService {
 
   async createSectionEntry(input: CreateSectionEntryInput): Promise<CreateSectionEntryResult> {
     const { section, abs } = await this.sectionRoot(input.sectionId);
-    if (!isCardPreset(section.preset)) {
-      throw new AppError('SECTION_PRESET_INVALID', '这个板块不是卡片板块');
+    if (!isEntryPreset(section.preset)) {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不包含条目卡片');
     }
     const nameError = validateEntryName(input.name);
     if (nameError) {
       throw new AppError('NAME_INVALID', nameError);
+    }
+    if (section.preset === 'custom-card' || section.preset === 'custom-timeline') {
+      const title = validateCardText(input.title ?? input.name, 'title', 120);
+      if (!title) {
+        throw new AppError('INVALID_ARGUMENT', '卡片标题不能为空');
+      }
+      validateCardText(input.description ?? '', 'description', 4000);
+      if (section.preset === 'custom-timeline') {
+        validateCardText(input.date ?? '', 'date', 100);
+      }
     }
     const targetRel = `${section.path}/${input.name}`;
     this.sectionByPath(targetRel);
@@ -1090,12 +1272,20 @@ export class WorldService {
     this.assertInside(this.realRoot ?? this.root, realSection);
     const targetAbs = join(abs, input.name);
     if (existsSync(targetAbs)) {
-      throw new AppError('ENTRY_EXISTS', '同名角色、城市或文件已存在');
+      throw new AppError('ENTRY_EXISTS', '同名条目或文件已存在');
     }
     await mkdir(targetAbs);
     const baseName = section.baseFile ?? DEFAULT_BASE_FILE;
     try {
-      await writeFile(join(targetAbs, baseName), sectionTemplate(section.preset, input.name), {
+      let content: string;
+      if (section.preset === 'custom-card' || section.preset === 'custom-timeline') {
+        content = customEntryTemplate(section, input);
+      } else if (isCardPreset(section.preset)) {
+        content = sectionTemplate(section.preset, input.name);
+      } else {
+        throw new AppError('SECTION_PRESET_INVALID', '这个板块不支持条目卡片');
+      }
+      await writeFile(join(targetAbs, baseName), content, {
         encoding: 'utf8',
         flag: 'wx'
       });
@@ -1111,6 +1301,43 @@ export class WorldService {
       path: toPosixPath(targetRel),
       basePath: toPosixPath(`${targetRel}/${baseName}`)
     };
+  }
+
+  async updateSectionEntry(input: UpdateSectionEntryInput): Promise<void> {
+    const { section } = await this.sectionRoot(input.sectionId);
+    if (section.preset !== 'custom-card' && section.preset !== 'custom-timeline') {
+      throw new AppError('SECTION_PRESET_INVALID', '这个板块不支持自定义卡片');
+    }
+    const rel = normalizeWorldPath(input.path);
+    if (dirnameWorldPath(rel) !== section.path) {
+      throw new AppError('PATH_OUTSIDE_SECTION', '条目路径不属于这个板块');
+    }
+    const title = validateCardText(input.title, 'title', 120);
+    if (!title) {
+      throw new AppError('INVALID_ARGUMENT', '卡片标题不能为空');
+    }
+    const description = validateCardText(input.description, 'description', 4000);
+    const date = validateCardText(input.date ?? '', 'date', 100);
+    const basePath = `${rel}/${section.baseFile ?? DEFAULT_BASE_FILE}`;
+    const abs = await this.assertRealPathInside(this.absWorldPath(basePath), true);
+    const content = await readFile(abs, 'utf8');
+    const parsed = parseFrontmatter(content);
+    if (!parsed.exists || parsed.error || parsed.data === null) {
+      throw new AppError('FRONTMATTER_INVALID', '无法更新无效的基础档案');
+    }
+    const tags = Object.fromEntries(
+      (section.facetGroups ?? []).map((group) => [
+        group.id,
+        normalizeTagValues(input.tags[group.id])
+      ])
+    );
+    let updated = setFrontmatterField(content, 'title', title);
+    updated = setFrontmatterField(updated, 'description', description);
+    updated = setFrontmatterField(updated, 'tags', tags);
+    if (section.preset === 'custom-timeline') {
+      updated = setFrontmatterField(updated, 'date', date);
+    }
+    await writeFile(abs, updated, 'utf8');
   }
 
   async listCreatureTree(sectionId: string): Promise<CreatureSnapshot> {
@@ -2150,7 +2377,67 @@ export class WorldService {
     return this.info();
   }
 
-  async search(queryInput: string): Promise<SearchResponse> {
+  async deleteSection(sectionId: string): Promise<WorldInfo> {
+    const config = this.worldConfig;
+    const index = config.sections.findIndex((item) => item.id === sectionId);
+    const section = config.sections[index];
+    if (!section) {
+      throw new AppError('SECTION_NOT_FOUND', '找不到这个板块');
+    }
+    if (!section.preset.startsWith('custom-')) {
+      throw new AppError('PROTECTED_SECTION', '内置板块不能删除');
+    }
+    const source = join(this.root, ...section.path.split('/'));
+    let temporary: string | null = null;
+    if (existsSync(source)) {
+      try {
+        await this.assertRealPathInside(source, true);
+        const candidate = join(this.root, `.worlder-delete-${section.id}`);
+        if (existsSync(candidate)) {
+          throw new AppError('SECTION_DELETE_FAILED', '删除暂存目录已存在');
+        }
+        await rename(source, candidate);
+        temporary = candidate;
+      } catch (error) {
+        if (error instanceof AppError) {
+          throw error;
+        }
+        throw new AppError(
+          'SECTION_DELETE_FAILED',
+          '无法准备删除板块目录',
+          error instanceof Error ? error.message : undefined
+        );
+      }
+    }
+
+    const rawSection = this.rawSections.get(section.id);
+    config.sections.splice(index, 1);
+    this.rawSections.delete(section.id);
+    try {
+      await this.writeConfigFile();
+      if (temporary) {
+        await shell.trashItem(temporary);
+      }
+    } catch (error) {
+      config.sections.splice(index, 0, section);
+      if (rawSection) {
+        this.rawSections.set(section.id, rawSection);
+      }
+      await this.writeConfigFile().catch(() => undefined);
+      if (temporary && existsSync(temporary) && !existsSync(source)) {
+        await rename(temporary, source).catch(() => undefined);
+      }
+      throw new AppError(
+        'SECTION_DELETE_FAILED',
+        '删除板块失败, 已尝试恢复板块配置',
+        error instanceof Error ? error.message : undefined
+      );
+    }
+    return this.info();
+  }
+
+  async search(queryInput: string, signal?: AbortSignal): Promise<SearchResponse> {
+    signal?.throwIfAborted();
     if (queryInput.length > 200) {
       throw new AppError('QUERY_TOO_LONG', '搜索词不能超过 200 个字符');
     }
@@ -2159,8 +2446,11 @@ export class WorldService {
       return { matches: [], fileCount: 0, truncated: false };
     }
     const files: Array<{ rel: string; abs: string }> = [];
+    const root = this.root;
+    const realRoot = this.realRoot ?? root;
     let fileBudget = MAX_SEARCH_FILES;
     const walk = async (dir: string, relDir: string): Promise<void> => {
+      signal?.throwIfAborted();
       if (fileBudget <= 0) {
         return;
       }
@@ -2171,6 +2461,7 @@ export class WorldService {
         return;
       }
       for (const entry of entries) {
+        signal?.throwIfAborted();
         if (fileBudget <= 0) {
           return;
         }
@@ -2191,13 +2482,14 @@ export class WorldService {
       }
     };
     for (const section of this.sortedSections()) {
-      const abs = join(this.root, ...section.path.split('/'));
+      signal?.throwIfAborted();
+      const abs = join(root, ...section.path.split('/'));
       if (!existsSync(abs)) {
         continue;
       }
       try {
         const real = await realpath(abs);
-        if (!isWithin(this.realRoot ?? this.root, real)) {
+        if (!isWithin(realRoot, real)) {
           continue;
         }
       } catch {
@@ -2210,6 +2502,7 @@ export class WorldService {
     const seenFiles = new Set<string>();
     let truncated = false;
     for (const file of files) {
+      signal?.throwIfAborted();
       if (matches.length >= MAX_SEARCH_RESULTS) {
         truncated = true;
         break;
@@ -2225,7 +2518,7 @@ export class WorldService {
       }
       let content: string;
       try {
-        const buffer = await readFile(file.abs);
+        const buffer = await readFile(file.abs, { signal });
         if (buffer.subarray(0, 8192).includes(0)) {
           continue;
         }
@@ -2253,6 +2546,7 @@ export class WorldService {
         }
       }
     }
+    signal?.throwIfAborted();
     return { matches, fileCount: seenFiles.size, truncated };
   }
 

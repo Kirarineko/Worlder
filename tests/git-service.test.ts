@@ -171,6 +171,54 @@ describe('GitService', () => {
     expect(status.changes).toHaveLength(0);
   });
 
+  it('pushes and pulls through a remote', async () => {
+    const dir = await createRepo();
+    const remote = await mkdtemp(join(tmpdir(), 'worlder-git-remote-'));
+    const other = await mkdtemp(join(tmpdir(), 'worlder-git-other-'));
+    repos.push(remote, other);
+    git(remote, 'init', '--bare', '-q');
+    git(dir, 'remote', 'add', 'origin', remote);
+    git(dir, 'push', '-u', 'origin', 'main', '-q');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+    const service = new GitService();
+    service.setRoot(dir);
+    expect((await service.status()).upstream).toBe('origin/main');
+    expect((await service.push()).ahead).toBe(0);
+
+    git(other, 'clone', '-q', remote, '.');
+    git(other, 'config', 'user.name', 'Remote User');
+    git(other, 'config', 'user.email', 'remote@example.com');
+    await writeFile(join(other, 'remote.md'), '# Remote\n', 'utf8');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-q', '-m', 'Remote change');
+    git(other, 'push', '-q');
+
+    const fetching = service.fetchRemote();
+    expect(service.fetchRemote()).toBe(fetching);
+    const fetched = await fetching;
+    expect(fetched.behind).toBe(1);
+
+    const pulled = await service.pull();
+    expect(pulled.upstream).toBe('origin/main');
+    expect(pulled.behind).toBe(0);
+
+    await writeFile(join(dir, 'local.md'), '# Local\n', 'utf8');
+    await service.stage(['local.md']);
+    await service.commit('Local change', false);
+    expect((await service.push()).ahead).toBe(0);
+  });
+
+  it('cancels a fetch when its world closes', async () => {
+    const dir = await createRepo();
+    const service = new GitService();
+    service.setRoot(dir);
+
+    const pending = expect(service.fetchRemote()).rejects.toMatchObject({ code: 'GIT_CANCELLED' });
+    service.clear();
+    await pending;
+  });
+
   it('stores a local identity', async () => {
     const dir = await createRepo();
     const service = new GitService();

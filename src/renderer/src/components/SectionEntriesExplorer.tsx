@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Plus,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Search,
@@ -24,6 +25,7 @@ import {
   formatStatus,
   formatTagline,
   getFacetValues,
+  getSectionFacetValues,
   sortSectionEntries,
   type CardPreset,
   type EntryFilters,
@@ -57,6 +59,11 @@ const PRESET_CONFIG: Record<CardPreset, PresetConfig> = {
       { key: 'founded', label: '建城年', unit: '年' },
       { key: 'population', label: '人口', unit: '万', scale: 10_000 }
     ]
+  },
+  'custom-card': {
+    noun: '条目',
+    facets: [],
+    ranges: []
   }
 };
 
@@ -83,9 +90,17 @@ interface Props {
   onSelectPath: (path: string) => void;
   onOpenFile: (path: string) => void;
   onToggleDirectory: (path: string) => void;
-  onFileContextMenu: (event: React.MouseEvent, node: FileNode) => void;
+  onFileContextMenu: (
+    event: React.MouseEvent,
+    node: FileNode,
+    selectedPaths?: string[]
+  ) => void;
   onBlankContextMenu: (event: React.MouseEvent, parentPath: string) => void;
   onEntryContextMenu: (event: React.MouseEvent, entry: SectionEntry) => void;
+  onEditEntry?: (entry: SectionEntry) => void;
+  renamingPath?: string | null;
+  onRenameSubmit?: (path: string, name: string) => Promise<boolean> | boolean;
+  onRenameCancel?: () => void;
 }
 
 function emptyFacets(config: PresetConfig): Record<string, string[]> {
@@ -173,9 +188,20 @@ export function SectionEntriesExplorer({
   onToggleDirectory,
   onFileContextMenu,
   onBlankContextMenu,
-  onEntryContextMenu
+  onEntryContextMenu,
+  onEditEntry,
+  renamingPath,
+  onRenameSubmit,
+  onRenameCancel
 }: Props) {
-  const config = PRESET_CONFIG[preset];
+  const config =
+    preset === 'custom-card'
+      ? {
+          ...PRESET_CONFIG[preset],
+          noun: section.title,
+          facets: (section.facetGroups ?? []).map(({ id, label }) => ({ key: id, label }))
+        }
+      : PRESET_CONFIG[preset];
   const [query, setQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const [facets, setFacets] = useState<Record<string, string[]>>(() => emptyFacets(config));
@@ -211,14 +237,14 @@ export function SectionEntriesExplorer({
     for (const facet of config.facets) {
       const values = new Set<string>();
       for (const entry of entries) {
-        for (const value of getFacetValues(entry.data, facet.key)) {
+        for (const value of getSectionFacetValues(entry, facet.key, preset)) {
           values.add(value);
         }
       }
       result[facet.key] = [...values].sort((a, b) => collator.compare(a, b));
     }
     return result;
-  }, [config.facets, entries]);
+  }, [config.facets, entries, preset]);
 
   const activeFilterCount =
     config.facets.filter((facet) => (facets[facet.key]?.length ?? 0) > 0).length +
@@ -472,6 +498,18 @@ export function SectionEntriesExplorer({
               const age = formatAge(entry.data);
               const birthday = formatBirthday(entry.data);
               const gender = asString(entry.data?.gender);
+              const customTags =
+                preset === 'custom-card'
+                  ? config.facets.flatMap((facet) =>
+                      getFacetValues(
+                        entry.data?.tags && typeof entry.data.tags === 'object'
+                          ? entry.data.tags as Record<string, unknown>
+                          : null,
+                        facet.key
+                      ).map((value) => ({ label: facet.label, value }))
+                    )
+                  : [];
+              const description = asString(entry.data?.description);
               return (
                 <article
                   key={entry.path}
@@ -495,7 +533,20 @@ export function SectionEntriesExplorer({
                             <span className="entry-gender">{gender}</span>
                           )}
                         </span>
-                        {preset === 'character' ? (
+                        {preset === 'custom-card' ? (
+                          <>
+                            <span className={`entry-card-tagline ${description ? '' : 'muted'}`}>
+                              {description || '还没有填写简介'}
+                            </span>
+                            <span className="entry-card-custom-tags">
+                              {customTags.length > 0 ? customTags.map((item, index) => (
+                                <span className="entry-card-custom-tag" title={item.label} key={`${item.label}:${item.value}:${index}`}>
+                                  {item.value}
+                                </span>
+                              )) : <span className="muted">还没有标签</span>}
+                            </span>
+                          </>
+                        ) : preset === 'character' ? (
                           <>
                             <span className="entry-card-meta">
                               {age || birthday ? (
@@ -536,6 +587,17 @@ export function SectionEntriesExplorer({
                     >
                       {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </button>
+                    {preset === 'custom-card' && onEditEntry && (
+                      <button
+                        type="button"
+                        className="entry-expand entry-edit"
+                        title="编辑卡片信息"
+                        aria-label={`编辑${entry.name}`}
+                        onClick={() => onEditEntry(entry)}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    )}
                   </div>
 
                   {entry.error && (
@@ -565,6 +627,9 @@ export function SectionEntriesExplorer({
                           onOpenFile={onOpenFile}
                           onContextMenu={onFileContextMenu}
                           onBlankContextMenu={(event) => onBlankContextMenu(event, entry.path)}
+                          renamingPath={renamingPath}
+                          onRenameSubmit={onRenameSubmit}
+                          onRenameCancel={onRenameCancel}
                         />
                       ) : (
                         <div className="entry-tree-note">这个条目文件夹还是空的</div>

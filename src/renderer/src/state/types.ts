@@ -102,7 +102,18 @@ export interface ConfirmRequest {
   submit: () => Promise<void>;
 }
 
-export type DialogRequest = PromptRequest | ConfirmRequest;
+export interface SavePromptRequest {
+  kind: 'save';
+  title: string;
+  description: string;
+  detail?: string;
+  saveLabel?: string;
+  discardLabel?: string;
+  submit: () => Promise<void>;
+  discard: () => void | Promise<void>;
+}
+
+export type DialogRequest = PromptRequest | ConfirmRequest | SavePromptRequest;
 
 export interface CreatureDialogRequest {
   section: SectionInfo;

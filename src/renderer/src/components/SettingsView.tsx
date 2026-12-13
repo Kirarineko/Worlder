@@ -8,8 +8,10 @@ import {
   Layers,
   Loader2,
   LogOut,
+  MousePointer2,
   RotateCcw,
   Save,
+  Trash2,
   Type
 } from 'lucide-react';
 import type {
@@ -34,6 +36,7 @@ interface Props {
   identity: GitIdentity | null;
   onUpdateWorldTitle: (title: string) => Promise<boolean>;
   onUpdateSectionTitle: (sectionId: string, title: string) => Promise<boolean>;
+  onDeleteSection: (sectionId: string) => void;
   onUpdateCreatureLevels: (sectionId: string, levels: string[]) => Promise<boolean>;
   onRevealWorld: () => void;
   onOpenWorld: () => void;
@@ -47,6 +50,8 @@ interface Props {
   onEditorFontSizeChange: (value: number) => void;
   onEditorLineHeightChange: (value: number) => void;
   onResetEditorPreferences: () => void;
+  tabsWheelReversed: boolean;
+  onTabsWheelReversedChange: (value: boolean) => void;
 }
 
 export function SettingsView({
@@ -60,6 +65,7 @@ export function SettingsView({
   identity,
   onUpdateWorldTitle,
   onUpdateSectionTitle,
+  onDeleteSection,
   onUpdateCreatureLevels,
   onRevealWorld,
   onOpenWorld,
@@ -72,7 +78,9 @@ export function SettingsView({
   editorLineHeight,
   onEditorFontSizeChange,
   onEditorLineHeightChange,
-  onResetEditorPreferences
+  onResetEditorPreferences,
+  tabsWheelReversed,
+  onTabsWheelReversedChange
 }: Props) {
   const [title, setTitle] = useState(world.title);
   const [sectionTitles, setSectionTitles] = useState<Record<string, string>>({});
@@ -282,6 +290,17 @@ export function SettingsView({
                       )}
                       保存
                     </button>
+                    {section.preset.startsWith('custom-') && (
+                      <button
+                        type="button"
+                        className="button danger"
+                        title="删除自定义板块"
+                        onClick={() => onDeleteSection(section.id)}
+                      >
+                        <Trash2 size={13} />
+                        删除
+                      </button>
+                    )}
                   </div>
                   {section.preset === 'creature' && (
                     <div className="section-levels">
@@ -402,6 +421,36 @@ export function SettingsView({
           >
             <div>一枕黄粱千载意</div>
             <div>裁作新魂待故人</div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>
+              <MousePointer2 size={16} />
+              标签栏
+            </h2>
+          </div>
+          <div className="field-row">
+            <div className="field-label-block">
+              <span className="field-label">滚轮方向</span>
+              <span className="field-hint">标签可横向滚动时生效</span>
+            </div>
+            <div className="field-control">
+              <label className="checkbox settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={tabsWheelReversed}
+                  onChange={(event) =>
+                    onTabsWheelReversedChange(event.target.checked)
+                  }
+                />
+                <span>反转方向</span>
+              </label>
+              <span className="muted">
+                默认滚轮向上时向右滚动, 开启后反向。
+              </span>
+            </div>
           </div>
         </section>
 
@@ -549,7 +598,7 @@ export function SettingsView({
           </div>
           <div className="about-grid">
             <span>Worlder</span>
-            <span>{versions ? formatAppVersion(versions.app) : '1.0.0preview'}</span>
+            <span>{versions ? formatAppVersion(versions.app) : '1.0.0'}</span>
             <span>Electron</span>
             <span>{versions?.electron ?? '未知'}</span>
             <span>Chromium</span>
@@ -577,6 +626,8 @@ export function SettingsView({
             <span className="kbd">Ctrl+Shift+G</span>
             <span>AI 助手</span>
             <span className="kbd">Ctrl+Shift+A</span>
+            <span>文档内查找</span>
+            <span className="kbd">Ctrl+F</span>
             <span>保存当前文档</span>
             <span className="kbd">Ctrl+S</span>
             <span>关闭当前标签页</span>

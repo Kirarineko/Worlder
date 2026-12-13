@@ -50,6 +50,9 @@ const MAP_FILE = 'map.json';
 const MAX_MAP_JSON_BYTES = 4 * 1024 * 1024;
 const MAX_MAP_LAYER_BYTES = 16 * 1024 * 1024;
 const MAX_MAP_FEATURES = 20000;
+const MAX_MAP_IMAGE_EDGE = 32768;
+const MAX_MAP_IMAGE_PIXELS = 64 * 1024 * 1024;
+const LARGE_MAP_IMAGE = '底图尺寸超限. 请缩小图片后重试, 单边最多 32768 像素, 总计最多 67108864 像素';
 const mapMetaQueues = new Map<string, Promise<void>>();
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
@@ -78,6 +81,14 @@ interface ParsedMapDocument {
   layers: ParsedLayer[];
   notes: MapNotes;
   warnings: string[];
+}
+
+function isMapImageTooLarge(width: number, height: number): boolean {
+  return (
+    width > MAX_MAP_IMAGE_EDGE ||
+    height > MAX_MAP_IMAGE_EDGE ||
+    width * height > MAX_MAP_IMAGE_PIXELS
+  );
 }
 
 function isWithin(parent: string, child: string): boolean {
@@ -267,22 +278,30 @@ async function parseMapDocument(
   let width = positiveNumber(imageRaw.width);
   let height = positiveNumber(imageRaw.height);
   let imageExists = false;
+  let imageTooLarge = false;
+  let imageUnreadable = false;
   try {
-    const info = await stat(imageAbs);
+    const realImageAbs = await assertRealInside(ctx, imageAbs, true);
+    const info = await stat(realImageAbs);
     imageExists = info.isFile();
-    if (imageExists && (!width || !height)) {
-      const dimensions = await readImageFileDimensions(imageAbs);
+    if (imageExists) {
+      const dimensions = await readImageFileDimensions(realImageAbs);
+      imageTooLarge = isMapImageTooLarge(dimensions.width, dimensions.height);
       width = width ?? dimensions.width;
       height = height ?? dimensions.height;
     }
   } catch {
-    imageExists = false;
+    imageUnreadable = imageExists;
   }
   if (!width || !height) {
     throw new AppError('MAP_INVALID', '无法确定底图尺寸');
   }
   if (!imageExists) {
     warnings.push(`底图缺失: ${imagePath}`);
+  } else if (imageUnreadable) {
+    warnings.push(`无法读取底图尺寸: ${imagePath}`);
+  } else if (imageTooLarge) {
+    warnings.push(LARGE_MAP_IMAGE);
   }
   const image: MapImageInfo = {
     path: imagePath,
@@ -290,6 +309,7 @@ async function parseMapDocument(
     height,
     transform: parseImageTransform(imageRaw.transform)
   };
+  const imageAvailable = imageExists && !imageUnreadable && !imageTooLarge;
   const extentRaw =
     raw.extent && typeof raw.extent === 'object' && !Array.isArray(raw.extent)
       ? (raw.extent as Record<string, unknown>)
@@ -352,8 +372,8 @@ async function parseMapDocument(
     id,
     title,
     image,
-    imageAbs: imageExists ? imageAbs : null,
-    imagePath: imageExists ? toPosixPath(`${mapRel}/${imagePath}`) : null,
+    imageAbs: imageAvailable ? imageAbs : null,
+    imagePath: imageAvailable ? toPosixPath(`${mapRel}/${imagePath}`) : null,
     extent,
     zoom,
     layers,
@@ -628,8 +648,8 @@ export async function createMap(
       error instanceof Error ? error.message : undefined
     );
   });
-  if (dimensions.width > 32768 || dimensions.height > 32768) {
-    throw new AppError('MAP_IMAGE_INVALID', '底图尺寸不能超过 32768 像素');
+  if (isMapImageTooLarge(dimensions.width, dimensions.height)) {
+    throw new AppError('MAP_IMAGE_INVALID', LARGE_MAP_IMAGE);
   }
   await mkdir(ctx.abs, { recursive: true });
   await assertRealInside(ctx, ctx.abs, true);

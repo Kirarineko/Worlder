@@ -77,6 +77,7 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
   private pending = new Map<string, PendingRequest>();
   private startPromise: Promise<void> | null = null;
   private startRoot: string | null = null;
+  private stopPromise: Promise<void> | null = null;
 
   constructor(
     private readonly workspace: Workspace,
@@ -116,14 +117,8 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
       await this.stopHost('idle');
       return this.status;
     }
-    if (!this.child || this.hostRoot !== root || this.status.state === 'error') {
-      try {
-        await this.ensureHost();
-      } catch (error) {
-        if (this.status.state !== 'error') {
-          this.setStatus(currentStatus('error', root, errorMessage(error)));
-        }
-      }
+    if (!this.child || this.hostRoot !== root || this.status.state !== 'ready') {
+      await this.ensureHost().catch(() => undefined);
     }
     return this.status;
   }
@@ -280,6 +275,8 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
 
   dispose(): void {
     this.hostRun += 1;
+    this.startPromise = null;
+    this.startRoot = null;
     const child = this.child;
     this.child = null;
     this.hostRoot = null;
@@ -325,28 +322,46 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
     if (!root) {
       throw new AppError('NO_WORLD', '尚未打开世界');
     }
-    if (this.child && this.hostRoot === root && this.status.state === 'ready') {
-      return;
-    }
     if (this.startPromise && this.startRoot === root) {
       return this.startPromise;
     }
-    await this.stopHost('stopped');
+    if (this.child && this.hostRoot === root && this.status.state === 'ready') {
+      return;
+    }
+    const stopped = this.stopHost('stopped');
+    const run = this.hostRun;
     this.startRoot = root;
-    this.startPromise = this.startHost(root).finally(() => {
-      this.startPromise = null;
-      this.startRoot = null;
-    });
+    this.startPromise = stopped
+      .then(() => this.startHost(root, run))
+      .catch((error) => {
+        if (this.hostRun === run) {
+          this.setStatus(currentStatus('error', root, errorMessage(error)));
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (this.hostRun === run) {
+          this.startPromise = null;
+          this.startRoot = null;
+        }
+      });
     return this.startPromise;
   }
 
-  private async startHost(root: string): Promise<void> {
+  private assertHostRun(root: string, run: number): void {
+    if (this.hostRun !== run || this.worldRoot() !== root) {
+      throw new AppError('ASSISTANT_STOPPED', '助手启动已取消');
+    }
+  }
+
+  private async startHost(root: string, run: number): Promise<void> {
+    this.assertHostRun(root, run);
     const base = join(app.getPath('userData'), 'assistant');
     const home = join(base, 'opencode');
     const databasePath = join(base, 'sessions.db');
     await mkdir(dirname(databasePath), { recursive: true });
+    this.assertHostRun(root, run);
     const runtime = buildOpenCodeRuntime(this.settings.assistantRuntimeSettings());
-    const run = (this.hostRun += 1);
     this.setStatus(currentStatus('starting', root));
     const child = utilityProcess.fork(this.hostPath, [], {
       env: cleanEnvironment(process.env, home),
@@ -368,10 +383,12 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
       }
     });
     child.on('message', (message) => {
-      this.handleMessage(message as HostMessage);
+      if (this.child === child && this.hostRun === run) {
+        this.handleMessage(message as HostMessage);
+      }
     });
     child.on('exit', (code) => {
-      if (this.hostRun !== run) {
+      if (this.child !== child || this.hostRun !== run) {
         return;
       }
       this.child = null;
@@ -391,19 +408,21 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
           accessMode: this.settings.assistantRuntimeSettings().accessMode
         }
       });
+      this.assertHostRun(root, run);
     } catch (error) {
-      this.hostRun += 1;
-      this.child = null;
-      this.hostRoot = null;
-      child.kill();
-      const message = errorMessage(error);
-      this.setStatus(currentStatus('error', root, message));
+      if (this.child === child) {
+        this.child = null;
+        this.hostRoot = null;
+        child.kill();
+      }
       throw error;
     }
   }
 
-  private async stopHost(state: 'idle' | 'stopped'): Promise<void> {
+  private stopHost(state: 'idle' | 'stopped'): Promise<void> {
     this.hostRun += 1;
+    this.startPromise = null;
+    this.startRoot = null;
     const child = this.child;
     const root = this.worldRoot();
     this.child = null;
@@ -426,9 +445,12 @@ export class AssistantService extends EventEmitter<AssistantServiceEvents> {
       } catch {
         child.kill();
       }
-      await exited;
+      this.stopPromise = exited.finally(() => {
+        this.stopPromise = null;
+      });
     }
     this.setStatus(currentStatus(state, root));
+    return this.stopPromise ?? Promise.resolve();
   }
 
   private async request<T = void>(

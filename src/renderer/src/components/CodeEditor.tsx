@@ -1,8 +1,12 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { bracketMatching, indentOnInput } from '@codemirror/language';
-import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import {
+  highlightSelectionMatches,
+  search,
+  searchKeymap
+} from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import {
   crosshairCursor,
@@ -17,6 +21,7 @@ import {
   rectangularSelection
 } from '@codemirror/view';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { EditorFindPanel } from './EditorFindPanel';
 
 interface Props {
   value: string;
@@ -132,6 +137,7 @@ export function CodeEditor({
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
   const onChangeRef = useRef(onChange);
   const onCursorRef = useRef(onCursor);
   const onSaveRef = useRef(onSave);
@@ -162,9 +168,17 @@ export function CodeEditor({
       bracketMatching(),
       indentOnInput(),
       highlightSelectionMatches(),
+      search(),
       EditorState.tabSize.of(2),
       EditorView.lineWrapping,
       keymap.of([
+        {
+          key: 'Mod-f',
+          run: () => {
+            setFindOpen(true);
+            return true;
+          }
+        },
         {
           key: 'Mod-s',
           run: () => {
@@ -255,15 +269,22 @@ export function CodeEditor({
   }, [revealLine]);
 
   return (
-    <div
-      ref={hostRef}
-      className="cm-host"
-      style={
-        {
-          '--editor-font-size': `${fontSize}px`,
-          '--editor-line-height': lineHeight
-        } as CSSProperties
-      }
-    />
+    <div className="cm-shell">
+      <div
+        ref={hostRef}
+        className="cm-host"
+        style={
+          {
+            '--editor-font-size': `${fontSize}px`,
+            '--editor-line-height': lineHeight
+          } as CSSProperties
+        }
+      />
+      <EditorFindPanel
+        open={findOpen}
+        viewRef={viewRef}
+        onClose={() => setFindOpen(false)}
+      />
+    </div>
   );
 }

@@ -64,6 +64,22 @@ export function Dialog({ request, onClose }: Props) {
     }
   };
 
+  const discard = async () => {
+    if (submitting || request.kind !== 'save') {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await request.discard();
+      onClose();
+    } catch (discardError) {
+      setError(messageOf(discardError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="modal-overlay"
@@ -82,7 +98,11 @@ export function Dialog({ request, onClose }: Props) {
           if (event.key === 'Escape' && !submitting) {
             onClose();
           }
-          if (event.key === 'Enter' && request.kind === 'prompt' && !event.shiftKey) {
+          if (
+            event.key === 'Enter' &&
+            (request.kind === 'prompt' || request.kind === 'save') &&
+            !event.shiftKey
+          ) {
             event.preventDefault();
             void submit();
           }
@@ -92,7 +112,7 @@ export function Dialog({ request, onClose }: Props) {
           {request.title}
         </h2>
         <p className="modal-description">{request.description}</p>
-        {request.kind === 'confirm' && request.detail && (
+        {request.kind !== 'prompt' && request.detail && (
           <p className="modal-detail">{request.detail}</p>
         )}
         {request.kind === 'prompt' && (
@@ -117,18 +137,55 @@ export function Dialog({ request, onClose }: Props) {
           </div>
         )}
         <div className="modal-actions">
-          <button type="button" className="button" onClick={onClose} disabled={submitting}>
-            取消
-          </button>
-          <button
-            type="button"
-            className={`button ${request.danger ? 'danger' : 'primary'}`}
-            onClick={() => void submit()}
-            disabled={submitting}
-          >
-            {submitting && <Loader2 size={13} className="spin" />}
-            {request.confirmLabel ?? '确定'}
-          </button>
+          {request.kind === 'save' ? (
+            <>
+              <button
+                type="button"
+                className="button"
+                onClick={onClose}
+                disabled={submitting}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="button danger"
+                onClick={() => void discard()}
+                disabled={submitting}
+              >
+                {request.discardLabel ?? '放弃更改'}
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => void submit()}
+                disabled={submitting}
+              >
+                {submitting && <Loader2 size={13} className="spin" />}
+                {request.saveLabel ?? '保存更改'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="button"
+                onClick={onClose}
+                disabled={submitting}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={`button ${request.danger ? 'danger' : 'primary'}`}
+                onClick={() => void submit()}
+                disabled={submitting}
+              >
+                {submitting && <Loader2 size={13} className="spin" />}
+                {request.confirmLabel ?? '确定'}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

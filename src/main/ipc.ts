@@ -18,6 +18,7 @@ import type {
   CreateCreatureInput,
   CreateEntryInput,
   CreateHistoryEventInput,
+  CreateSectionInput,
   CreateSectionEntryInput,
   CreateTaxonInput,
   CreateTaxonNoteInput,
@@ -29,7 +30,8 @@ import type {
   RenameMapInput,
   SaveMapLayerInput,
   UpdateMapMetaInput,
-  UpdateMapOrganizationInput
+  UpdateMapOrganizationInput,
+  UpdateSectionEntryInput
 } from '../shared/types';
 import { AppError, errorMessage, toErrorPayload } from './errors';
 import { detectGit } from './git';
@@ -107,6 +109,18 @@ function requireObject(value: unknown, field: string): Record<string, unknown> {
     throw new AppError('INVALID_ARGUMENT', `${field} 必须是对象`);
   }
   return value as Record<string, unknown>;
+}
+
+function requireStringArraysRecord(
+  value: unknown,
+  field: string
+): Record<string, string[]> {
+  const record = requireObject(value, field);
+  const result: Record<string, string[]> = {};
+  for (const [key, item] of Object.entries(record)) {
+    result[key] = requireStringArray(item, `${field}.${key}`);
+  }
+  return result;
 }
 
 function optionalModelRef(value: unknown, field: string): AssistantModelRef | null {
@@ -331,9 +345,47 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
     const value = requireObject(input, 'input');
     const entry: CreateSectionEntryInput = {
       sectionId: requireString(value.sectionId, 'sectionId'),
-      name: requireString(value.name, 'name')
+      name: requireString(value.name, 'name'),
+      ...(typeof value.title === 'string' ? { title: value.title } : {}),
+      ...(typeof value.description === 'string' ? { description: value.description } : {}),
+      ...(typeof value.date === 'string' ? { date: value.date } : {}),
+      ...(value.tags !== undefined
+        ? { tags: requireStringArraysRecord(value.tags, 'tags') }
+        : {})
     };
     return workspace.world.createSectionEntry(entry);
+  });
+
+  register(IPC.createSection, async (input) => {
+    const value = requireObject(input, 'input');
+    const section: CreateSectionInput = {
+      title: requireString(value.title, 'title'),
+      path: requireString(value.path, 'path'),
+      icon: requireString(value.icon, 'icon'),
+      preset: requireString(value.preset, 'preset') as CreateSectionInput['preset'],
+      facetGroups:
+        value.facetGroups === undefined
+          ? []
+          : requireStringArray(value.facetGroups, 'facetGroups')
+    };
+    return workspace.world.createSection(section);
+  });
+
+  register(IPC.deleteSection, async (sectionId) =>
+    workspace.world.deleteSection(requireString(sectionId, 'sectionId'))
+  );
+
+  register(IPC.updateSectionEntry, async (input) => {
+    const value = requireObject(input, 'input');
+    const entry: UpdateSectionEntryInput = {
+      sectionId: requireString(value.sectionId, 'sectionId'),
+      path: requireString(value.path, 'path'),
+      title: requireString(value.title, 'title'),
+      description: requireString(value.description, 'description'),
+      ...(typeof value.date === 'string' ? { date: value.date } : {}),
+      tags: requireStringArraysRecord(value.tags, 'tags')
+    };
+    await workspace.world.updateSectionEntry(entry);
   });
 
   register(IPC.listCreatureTree, async (sectionId) =>
@@ -618,7 +670,8 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
     )
   );
 
-  register(IPC.search, async (query) => workspace.world.search(requireString(query, 'query')));
+  register(IPC.search, (query) => workspace.search(requireString(query, 'query')));
+  register(IPC.cancelSearch, () => workspace.cancelSearch());
 
   register(IPC.recentFiles, () =>
     workspace.world.isOpen ? settings.recentFiles(workspace.world.root) : []
@@ -806,6 +859,9 @@ export function registerIpc({ workspace, settings, assistant, state }: IpcDepend
   register(IPC.gitCommit, async (message, amend) =>
     workspace.git.commit(requireString(message, 'message'), Boolean(amend))
   );
+  register(IPC.gitPush, () => workspace.git.push());
+  register(IPC.gitPull, () => workspace.git.pull());
+  register(IPC.gitFetch, () => workspace.git.fetchRemote());
   register(IPC.gitFileDiff, async (path, staged) =>
     workspace.git.fileDiff(requireString(path, 'path'), Boolean(staged))
   );

@@ -8,6 +8,9 @@ export const IPC = {
   listTree: 'world:list-tree',
   listSectionEntries: 'world:list-section-entries',
   createSectionEntry: 'world:create-section-entry',
+  updateSectionEntry: 'world:update-section-entry',
+  createSection: 'world:create-section',
+  deleteSection: 'world:delete-section',
   listCreatureTree: 'world:list-creature-tree',
   createCreature: 'world:create-creature',
   createTaxon: 'world:create-taxon',
@@ -36,6 +39,7 @@ export const IPC = {
   updateWorldTitle: 'world:update-title',
   updateSectionTitle: 'world:update-section-title',
   search: 'world:search',
+  cancelSearch: 'world:cancelSearch',
   recentFiles: 'world:recent-files',
   setRecentFiles: 'world:set-recent-files',
   updatePreferences: 'app:update-preferences',
@@ -78,6 +82,9 @@ export const IPC = {
   gitUnstage: 'git:unstage',
   gitDiscard: 'git:discard',
   gitCommit: 'git:commit',
+  gitPush: 'git:push',
+  gitPull: 'git:pull',
+  gitFetch: 'git:fetch',
   gitFileDiff: 'git:file-diff',
   gitCommitDiff: 'git:commit-diff',
   gitCreateBranch: 'git:create-branch',
@@ -106,5 +113,8 @@ export const SECTION_IMPLEMENTED = new Set([
   'city',
   'creature',
   'history',
-  'map'
+  'map',
+  'custom-tree',
+  'custom-card',
+  'custom-timeline'
 ]);

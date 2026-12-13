@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   AppVersions,
   Bootstrap,
@@ -6,6 +6,8 @@ import type {
   CreateCreatureResult,
   CreateHistoryEventInput,
   CreateHistoryEventResult,
+  CreateSectionInput,
+  CreateSectionEntryInput,
   CreateTaxonInput,
   CreateTaxonNoteInput,
   CreateTaxonNoteResult,
@@ -29,9 +31,10 @@ import type {
   SearchResponse,
   SectionEntry,
   SectionInfo,
+  UpdateSectionEntryInput,
   WorldInfo
 } from '@shared/types';
-import { isCardPreset } from '@shared/entries';
+import { isEntryPreset } from '@shared/entries';
 import { mapFeatureCounts } from '@shared/maps';
 import {
   basenameWorldPath,
@@ -102,7 +105,7 @@ function fileTitle(info: WorldInfo | null, path: string): string {
         return parts.at(-2) ?? basenameWorldPath(path);
       }
     }
-    if (section && isCardPreset(section.preset)) {
+    if (section && isEntryPreset(section.preset)) {
       const baseFile = section.baseFile ?? '基础档案.md';
       const remainder = path.startsWith(`${section.path}/`)
         ? path.slice(section.path.length + 1)
@@ -202,11 +205,11 @@ export function useWorkspace() {
     worldRef.current = world;
   }, [world]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     tabsRef.current = tabs;
   }, [tabs]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeTabRef.current = activeTabId;
   }, [activeTabId]);
 
@@ -384,7 +387,7 @@ export function useWorkspace() {
   const loadEntries = useCallback(async (sectionId: string) => {
     const info = worldRef.current;
     const section = info?.sections.find((item) => item.id === sectionId);
-    if (!section || !isCardPreset(section.preset)) {
+    if (!section || !isEntryPreset(section.preset)) {
       setSectionEntries([]);
       setEntriesError(null);
       return;
@@ -749,7 +752,7 @@ export function useWorkspace() {
         setCreatureError(null);
       } else {
         void loadTree(activeSectionId);
-        if (section && isCardPreset(section.preset)) {
+        if (section && isEntryPreset(section.preset)) {
           void loadEntries(activeSectionId);
         } else {
           setSectionEntries([]);
@@ -781,7 +784,7 @@ export function useWorkspace() {
       return;
     }
     const section = worldRef.current?.sections.find((item) => item.id === sectionId);
-    if (section && isCardPreset(section.preset)) {
+    if (section && isEntryPreset(section.preset)) {
       await loadEntries(sectionId);
     } else if (section?.preset === 'history') {
       await loadHistory(sectionId);
@@ -854,7 +857,7 @@ export function useWorkspace() {
           void loadMaps(sectionId);
         } else {
           void loadTree(sectionId);
-          if (section && isCardPreset(section.preset)) {
+          if (section && isEntryPreset(section.preset)) {
             void loadEntries(sectionId);
           }
         }
@@ -908,6 +911,44 @@ export function useWorkspace() {
   ]);
 
   useEffect(() => {
+    if (
+      !world?.root ||
+      panel !== 'git' ||
+      !gitStatus?.isRepo ||
+      !gitStatus.upstream
+    ) {
+      return;
+    }
+    let alive = true;
+    let running = false;
+    const checkRemote = async () => {
+      if (running) {
+        return;
+      }
+      running = true;
+      try {
+        const status = await window.worlder.gitFetch();
+        if (alive) {
+          setGitStatus(status);
+        }
+      } catch {
+        // Automatic remote checks stay silent; manual pull still reports errors.
+      } finally {
+        running = false;
+      }
+    };
+    void checkRemote();
+    const timer = window.setInterval(() => void checkRemote(), 60_000);
+    const onFocus = () => void checkRemote();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [gitStatus?.isRepo, gitStatus?.upstream, panel, world?.root]);
+
+  useEffect(() => {
     if (!world?.root) {
       setRecentFiles([]);
       return;
@@ -927,24 +968,23 @@ export function useWorkspace() {
   }, [world?.root]);
 
   useEffect(() => {
-    if (!world?.root) {
-      return;
-    }
-    const query = searchQuery.trim();
+    const token = (searchRequest.current += 1);
+    const query = world?.root ? searchQuery.trim() : '';
     if (!query) {
       setSearchResponse(null);
       setSearchLoading(false);
       setSearchError(null);
       return;
     }
-    const token = (searchRequest.current += 1);
     setSearchLoading(true);
     setSearchError(null);
+    let started = false;
     const timer = setTimeout(() => {
+      started = true;
       void window.worlder
         .search(query)
         .then((response) => {
-          if (token === searchRequest.current) {
+          if (response && token === searchRequest.current) {
             setSearchResponse(response);
           }
         })
@@ -961,7 +1001,11 @@ export function useWorkspace() {
         });
     }, 240);
     return () => {
+      searchRequest.current += 1;
       clearTimeout(timer);
+      if (started) {
+        void window.worlder.cancelSearch().catch(() => undefined);
+      }
     };
   }, [searchQuery, world?.root]);
 
@@ -1032,7 +1076,7 @@ export function useWorkspace() {
         mtime: 0,
         line,
         mode: 'source',
-        showProperties: true,
+        showProperties: false,
         showYamlSource: false
       };
       setTabs((prev) => (prev.some((item) => item.id === id) ? prev : [...prev, tab]));
@@ -1290,51 +1334,119 @@ export function useWorkspace() {
     [revealPath, tabs]
   );
 
+  const removeTabs = useCallback((ids: Set<string>) => {
+    const currentTabs = tabsRef.current;
+    const next = currentTabs.filter((tab) => !ids.has(tab.id));
+    setTabs(next);
+    const activeId = activeTabRef.current;
+    if (activeId && ids.has(activeId)) {
+      const index = currentTabs.findIndex((tab) => tab.id === activeId);
+      const fallback = next[Math.min(Math.max(index, 0), next.length - 1)];
+      setActiveTabId(fallback?.id ?? null);
+    }
+    if (
+      currentTabs.some((tab) => ids.has(tab.id) && tab.kind === 'settings') &&
+      !next.some((tab) => tab.kind === 'settings') &&
+      panelRef.current === 'settings'
+    ) {
+      setPanel(lastPanelRef.current === 'settings' ? 'section' : lastPanelRef.current);
+    }
+  }, []);
+
   const closeTab = useCallback(
     (id: string) => {
-      const index = tabs.findIndex((tab) => tab.id === id);
-      if (index === -1) {
+      const closing = tabsRef.current.find((tab) => tab.id === id);
+      if (!closing) {
         return;
       }
-      const closing = tabs[index];
-      const next = tabs.filter((tab) => tab.id !== id);
-      setTabs(next);
-      if (activeTabId === id) {
-        const fallback = next[Math.min(index, next.length - 1)];
-        setActiveTabId(fallback?.id ?? null);
+      if (closing.kind !== 'file' || !closing.dirty) {
+        removeTabs(new Set([id]));
+        return;
       }
-      if (closing?.kind === 'settings') {
-        setPanel((current) =>
-          current === 'settings'
-            ? lastPanel === 'settings'
-              ? 'section'
-              : lastPanel
-            : current
-        );
-      }
+      setDialog({
+        kind: 'save',
+        title: '保存更改?',
+        description: `"${closing.title}" 有未保存的更改.`,
+        detail: '保存更改会写入磁盘, 放弃更改会直接关闭标签页, 取消会保留当前标签页.',
+        saveLabel: '保存更改',
+        discardLabel: '放弃更改',
+        submit: async () => {
+          const ok = await saveFile(closing.path, closing.content);
+          if (!ok) {
+            throw new Error('保存失败');
+          }
+          removeTabs(new Set([id]));
+        },
+        discard: () => removeTabs(new Set([id]))
+      });
     },
-    [activeTabId, lastPanel, tabs]
+    [removeTabs, saveFile]
   );
 
   const closeOtherTabs = useCallback(
     (id: string) => {
-      const next = tabs.filter((tab) => tab.id === id);
-      setTabs(next);
-      setActiveTabId(next[0]?.id ?? null);
-      if (next[0]?.kind !== 'settings' && panelRef.current === 'settings') {
-        setPanel(lastPanelRef.current === 'settings' ? 'section' : lastPanelRef.current);
+      const currentTabs = tabsRef.current;
+      if (!currentTabs.some((tab) => tab.id === id)) {
+        return;
       }
+      const closing = currentTabs.filter((tab) => tab.id !== id);
+      const ids = new Set(closing.map((tab) => tab.id));
+      const dirty = closing.filter((tab) => tab.kind === 'file' && tab.dirty);
+      if (dirty.length === 0) {
+        setActiveTabId(id);
+        removeTabs(ids);
+        return;
+      }
+      setDialog({
+        kind: 'save',
+        title: '关闭其他标签页?',
+        description: `${dirty.length} 个标签页有未保存的更改.`,
+        detail: '保存全部更改会写入磁盘, 放弃更改会直接关闭其他标签页, 取消会保留全部标签页.',
+        saveLabel: '保存全部更改',
+        discardLabel: '放弃更改',
+        submit: async () => {
+          if (!(await flushWorkspace())) {
+            throw new Error('保存失败');
+          }
+          setActiveTabId(id);
+          removeTabs(ids);
+        },
+        discard: () => {
+          setActiveTabId(id);
+          removeTabs(ids);
+        }
+      });
     },
-    [tabs]
+    [flushWorkspace, removeTabs]
   );
 
   const closeAllTabs = useCallback(() => {
-    setTabs([]);
-    setActiveTabId(null);
-    if (panelRef.current === 'settings') {
-      setPanel(lastPanelRef.current === 'settings' ? 'section' : lastPanelRef.current);
+    const currentTabs = tabsRef.current;
+    if (currentTabs.length === 0) {
+      return;
     }
-  }, []);
+    const ids = new Set(currentTabs.map((tab) => tab.id));
+    const dirty = currentTabs.filter((tab) => tab.kind === 'file' && tab.dirty);
+    if (dirty.length === 0) {
+      removeTabs(ids);
+      return;
+    }
+    setDialog({
+      kind: 'save',
+      title: '关闭全部标签页?',
+      description: `${dirty.length} 个标签页有未保存的更改.`,
+      detail: '保存全部更改会写入磁盘, 放弃更改会直接关闭全部标签页, 取消会保留全部标签页.',
+      saveLabel: '保存全部更改',
+      discardLabel: '放弃更改',
+      submit: async () => {
+        if (!(await flushWorkspace())) {
+          throw new Error('保存失败');
+        }
+        removeTabs(ids);
+      },
+      discard: () => removeTabs(ids)
+    });
+  }, [flushWorkspace, removeTabs]);
 
   const goHome = useCallback(() => {
     if (panelRef.current !== 'home') {
@@ -1726,9 +1838,9 @@ export function useWorkspace() {
   );
 
   const renameEntry = useCallback(
-    async (path: string, name: string) => {
+    async (path: string, name: string): Promise<boolean> => {
       if (!(await flushWorkspace())) {
-        return;
+        return false;
       }
       try {
         const result = await window.worlder.renameEntry({ path, name });
@@ -1752,8 +1864,10 @@ export function useWorkspace() {
         await refreshCurrentEntries();
         await refreshWorldInfo();
         pushToast('已重命名', 'success');
+        return true;
       } catch (error) {
         pushToast(messageOf(error), 'error');
+        return false;
       }
     },
     [
@@ -1867,6 +1981,91 @@ export function useWorkspace() {
     ]
   );
 
+  const deletePaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0 || !(await flushWorkspace())) {
+        return;
+      }
+      const unique = [...new Set(paths)].sort(
+        (left, right) => left.length - right.length
+      );
+      const roots = unique.filter(
+        (path) =>
+          !unique.some(
+            (other) => other !== path && path.startsWith(`${other}/`)
+          )
+      );
+      const removed = (value: string) =>
+        roots.some((root) => value === root || value.startsWith(`${root}/`));
+      try {
+        for (const path of roots) {
+          await window.worlder.deleteEntry(path);
+        }
+        const nextTabs = tabsRef.current.filter(
+          (tab) => !(tab.kind === 'file' && removed(tab.path))
+        );
+        if (nextTabs.length !== tabsRef.current.length) {
+          setTabs(nextTabs);
+          if (activeTabId && !nextTabs.some((tab) => tab.id === activeTabId)) {
+            setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
+          }
+        }
+        setRecentFiles((prev) => {
+          const next = prev.filter((item) => !removed(item));
+          void window.worlder.setRecentFiles(next).catch(() => undefined);
+          return next;
+        });
+        setExpanded((prev) => {
+          const next = new Set<string>();
+          for (const item of prev) {
+            if (!removed(item)) {
+              next.add(item);
+            }
+          }
+          return next;
+        });
+        setSelectedPath(null);
+        const currentSection = activeSectionRef.current;
+        if (currentSection) {
+          await loadTree(currentSection);
+        }
+        await refreshCurrentEntries();
+        await refreshWorldInfo();
+        pushToast(`已删除 ${roots.length} 项`, 'success');
+      } catch (error) {
+        pushToast(messageOf(error), 'error');
+      }
+    },
+    [
+      activeTabId,
+      flushWorkspace,
+      loadTree,
+      pushToast,
+      refreshCurrentEntries,
+      refreshWorldInfo
+    ]
+  );
+
+  const askDeletePaths = useCallback(
+    (paths: string[]) => {
+      if (paths.length === 0) {
+        return;
+      }
+      setDialog({
+        kind: 'confirm',
+        title: '删除所选项目',
+        description: `将 ${paths.length} 个项目移到回收站?`,
+        detail: '文件夹内的所有内容也会一起移入回收站.',
+        confirmLabel: '移到回收站',
+        danger: true,
+        submit: async () => {
+          await deletePaths(paths);
+        }
+      });
+    },
+    [deletePaths]
+  );
+
   const askCreateEntry = useCallback(
     (parentPath: string, kind: 'file' | 'directory') => {
       setDialog({
@@ -1886,25 +2085,121 @@ export function useWorkspace() {
   );
 
   const createSectionEntry = useCallback(
-    async (sectionId: string, name: string) => {
-      try {
-        const created = await window.worlder.createSectionEntry({ sectionId, name });
-        const currentSection = activeSectionRef.current;
-        if (currentSection) {
-          await loadTree(currentSection);
-        }
-        await loadEntries(sectionId);
-        await refreshWorldInfo();
-        setSelectedPath(created.path);
-        await openFile(created.basePath);
-        const section = worldRef.current?.sections.find((item) => item.id === sectionId);
-        const noun = section?.preset === 'character' ? '角色' : '城市';
-        pushToast(`已新建${noun} ${name}`, 'success');
-      } catch (error) {
-        pushToast(messageOf(error), 'error');
-      }
+    async (input: Omit<CreateSectionEntryInput, 'sectionId'> & { sectionId: string }) => {
+      const created = await window.worlder.createSectionEntry(input);
+      await loadTree(input.sectionId);
+      await loadEntries(input.sectionId);
+      await refreshWorldInfo();
+      setSelectedPath(created.path);
+      await openFile(created.basePath);
+      const section = worldRef.current?.sections.find((item) => item.id === input.sectionId);
+      const noun =
+        section?.preset === 'character'
+          ? '角色'
+          : section?.preset === 'city'
+            ? '城市'
+            : section?.preset === 'custom-timeline'
+              ? '事件'
+              : '条目';
+      pushToast(`已新建${noun} ${input.name}`, 'success');
+      return created;
     },
     [loadEntries, loadTree, openFile, pushToast, refreshWorldInfo]
+  );
+
+  const createSection = useCallback(
+    async (input: CreateSectionInput) => {
+      if (!(await flushWorkspace())) {
+        throw new Error('保存失败, 已取消新建板块');
+      }
+      const info = await window.worlder.createSection(input);
+      worldRef.current = info;
+      setWorld(info);
+      const created = info.sections.find((item) => item.path === input.path);
+      if (!created) {
+        throw new Error('板块创建成功, 但无法读取板块信息');
+      }
+      selectSection(created.id);
+      pushToast(`已新建板块 ${created.title}`, 'success');
+      return created;
+    },
+    [flushWorkspace, pushToast, selectSection]
+  );
+
+  const deleteSection = useCallback(
+    async (sectionId: string) => {
+      if (!(await flushWorkspace())) {
+        throw new Error('保存失败, 已取消删除板块');
+      }
+      const section = worldRef.current?.sections.find((item) => item.id === sectionId);
+      if (!section) {
+        throw new Error('找不到这个板块');
+      }
+      const info = await window.worlder.deleteSection(sectionId);
+      const removedPath = `${section.path}/`;
+      const removedTabs = new Set(
+        tabsRef.current
+          .filter((tab) => tab.kind === 'file' && tab.path.startsWith(removedPath))
+          .map((tab) => tab.id)
+      );
+      removeTabs(removedTabs);
+      worldRef.current = info;
+      setWorld(info);
+      const fallback = info.sections.find((item) => item.implemented)?.id ?? info.sections[0]?.id ?? null;
+      if (activeSectionRef.current === sectionId) {
+        setActiveSectionId(fallback);
+        if (fallback) {
+          setPanel('section');
+          setLastPanel('section');
+        } else {
+          setPanel('home');
+        }
+      }
+      setRecentFiles((current) => {
+        const next = current.filter((path) => !path.startsWith(removedPath));
+        void window.worlder.setRecentFiles(next).catch(() => undefined);
+        return next;
+      });
+      setTree([]);
+      setSectionEntries([]);
+      setSelectedPath(null);
+      setExpanded(new Set());
+      pushToast(`已删除板块 ${section.title}`, 'success');
+    },
+    [flushWorkspace, pushToast, removeTabs]
+  );
+
+  const askDeleteSection = useCallback(
+    (section: SectionInfo) => {
+      setDialog({
+        kind: 'confirm',
+        title: '删除自定义板块',
+        description: `将删除“${section.title}”板块及其目录中的全部内容.`,
+        detail: '板块目录会移到系统回收站, 可以从回收站恢复. 内置板块不能删除.',
+        confirmLabel: '移到回收站',
+        danger: true,
+        submit: async () => {
+          await deleteSection(section.id);
+        }
+      });
+    },
+    [deleteSection]
+  );
+
+  const updateSectionEntry = useCallback(
+    async (input: UpdateSectionEntryInput) => {
+      if (!(await flushWorkspace())) {
+        throw new Error('保存失败, 已取消更新卡片');
+      }
+      await window.worlder.updateSectionEntry(input);
+      const section = worldRef.current?.sections.find((item) => item.id === input.sectionId);
+      const baseFile = section?.baseFile ?? '基础档案.md';
+      await reloadOpenFiles([`${input.path}/${baseFile}`]);
+      await loadEntries(input.sectionId);
+      await refreshWorldInfo();
+      pushToast('卡片信息已更新', 'success');
+    },
+    [flushWorkspace, loadEntries, pushToast, refreshWorldInfo, reloadOpenFiles]
   );
 
   const askCreateSectionEntry = useCallback(
@@ -1919,7 +2214,7 @@ export function useWorkspace() {
         confirmLabel: '创建',
         validate: (value) => validateEntryName(value),
         submit: async (value) => {
-          await createSectionEntry(section.id, value);
+          await createSectionEntry({ sectionId: section.id, name: value });
         }
       });
     },
@@ -2187,6 +2482,56 @@ export function useWorkspace() {
     },
     [flushWorkspace, pushToast, refreshGit]
   );
+
+  const pushChanges = useCallback(async (): Promise<boolean> => {
+    if (!(await flushWorkspace())) {
+      return false;
+    }
+    try {
+      const status = await window.worlder.gitPush();
+      setGitStatus(status);
+      await refreshGit();
+      pushToast('已推送到远程', 'success');
+      return true;
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+      return false;
+    }
+  }, [flushWorkspace, pushToast, refreshGit]);
+
+  const pullChanges = useCallback(async (): Promise<boolean> => {
+    if (!(await flushWorkspace())) {
+      return false;
+    }
+    try {
+      const status = await window.worlder.gitPull();
+      setGitStatus(status);
+      await refreshGit();
+      const openPaths = tabsRef.current
+        .filter((tab) => tab.kind === 'file')
+        .map((tab) => tab.path);
+      await reloadOpenFiles(openPaths);
+      const currentSection = activeSectionRef.current;
+      if (currentSection) {
+        await loadTree(currentSection);
+      }
+      await refreshCurrentEntries();
+      await refreshWorldInfo();
+      pushToast('已拉取远程更改', 'success');
+      return true;
+    } catch (error) {
+      pushToast(messageOf(error), 'error');
+      return false;
+    }
+  }, [
+    flushWorkspace,
+    loadTree,
+    pushToast,
+    refreshCurrentEntries,
+    refreshGit,
+    refreshWorldInfo,
+    reloadOpenFiles
+  ]);
 
   const createBranch = useCallback(
     async (name: string): Promise<boolean> => {
@@ -2553,6 +2898,7 @@ export function useWorkspace() {
     closeAllTabs,
     updateFileContent,
     saveFile,
+    flushWorkspace,
     saveCalendarFile,
     setFileMode,
     setFileProperties,
@@ -2564,8 +2910,12 @@ export function useWorkspace() {
     updateWorldTitle,
     updateSectionTitle,
     updateCreatureLevels,
+    createSection,
+    deleteSection,
+    askDeleteSection,
     createEntry,
     createSectionEntry,
+    updateSectionEntry,
     createCreature,
     createTaxon,
     createTaxonNote,
@@ -2577,15 +2927,19 @@ export function useWorkspace() {
     renameEntry,
     moveEntry,
     deleteEntry,
+    deletePaths,
     askCreateEntry,
     askCreateSectionEntry,
     askRenameEntry,
     askDeleteEntry,
+    askDeletePaths,
     stagePaths,
     unstagePaths,
     discardPaths,
     askDiscardPaths,
     commitChanges,
+    pushChanges,
+    pullChanges,
     createBranch,
     askCreateBranch,
     askCreateBranchAt,

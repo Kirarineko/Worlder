@@ -40,6 +40,8 @@ interface Props {
   onUnstage: (paths: string[]) => void;
   onDiscard: (paths: string[], label: string) => void;
   onCommit: (message: string, amend: boolean) => Promise<boolean>;
+  onPush: () => Promise<boolean>;
+  onPull: () => Promise<boolean>;
   onOpenDiff: (path: string, staged: boolean) => void;
   onChangeMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => void;
   onOpenCommit: (hash: string, subject: string) => void;
@@ -154,6 +156,8 @@ export function GitPanel({
   onUnstage,
   onDiscard,
   onCommit,
+  onPush,
+  onPull,
   onOpenDiff,
   onChangeMenu,
   onOpenCommit,
@@ -167,6 +171,8 @@ export function GitPanel({
   const [message, setMessage] = useState('');
   const [amend, setAmend] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [pushing, setPushing] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
   const branchRef = useRef<HTMLDivElement>(null);
 
@@ -221,6 +227,24 @@ export function GitPanel({
     }
   };
 
+  const push = async () => {
+    if (pushing) {
+      return;
+    }
+    setPushing(true);
+    await onPush();
+    setPushing(false);
+  };
+
+  const pull = async () => {
+    if (pulling) {
+      return;
+    }
+    setPulling(true);
+    await onPull();
+    setPulling(false);
+  };
+
   return (
     <div className="git-panel">
       <div className="pane-header">
@@ -272,6 +296,30 @@ export function GitPanel({
               onClick={onCreateBranch}
             >
               <Plus size={13} />
+            </button>
+            <button
+              type="button"
+              className={`git-sync-button${(status?.behind ?? 0) > 0 ? ' has-changes' : ''}`}
+              title={
+                status?.upstream
+                  ? `拉取远程更改${status.behind > 0 ? `, 云端有 ${status.behind} 个新提交` : ''}`
+                  : '当前分支没有远程上游'
+              }
+              disabled={pulling}
+              onClick={() => {
+                setBranchOpen(false);
+                void pull();
+              }}
+            >
+              {pulling ? (
+                <Loader2 size={13} className="spin" />
+              ) : (
+                <ArrowDownToLine size={13} />
+              )}
+              <span>拉取</span>
+              {(status?.behind ?? 0) > 0 && (
+                <span className="git-sync-count">{status?.behind}</span>
+              )}
             </button>
             {branchOpen && (
               <div className="branch-popover">
@@ -355,16 +403,35 @@ export function GitPanel({
                   />
                   <span>Amend</span>
                 </label>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={!message.trim() || staged.length === 0 || committing}
-                  onClick={() => void submitCommit()}
-                >
-                  {committing && <Loader2 size={13} className="spin" />}
-                  提交
-                   {staged.length > 0 && <span className="button-count">{staged.length}</span>}
-                </button>
+                <span className="commit-buttons">
+                  <button
+                    type="button"
+                    className="button small primary"
+                    disabled={!message.trim() || staged.length === 0 || committing}
+                    onClick={() => void submitCommit()}
+                  >
+                    {committing && <Loader2 size={13} className="spin" />}
+                    提交
+                    {staged.length > 0 && <span className="button-count">{staged.length}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className="button small push-button"
+                    title={status?.upstream ? '推送到远程' : '当前分支没有远程上游'}
+                    disabled={pushing || pulling}
+                    onClick={() => void push()}
+                  >
+                    {pushing ? (
+                      <Loader2 size={13} className="spin" />
+                    ) : (
+                      <ArrowUpFromLine size={13} />
+                    )}
+                    推送
+                    {(status?.ahead ?? 0) > 0 && (
+                      <span className="button-count">{status?.ahead}</span>
+                    )}
+                  </button>
+                </span>
               </div>
             </div>
 
